@@ -15,7 +15,9 @@ schießt sie ihren Kern auf Dich. Weich aus, versteck Dich hinter Kühlschrank, 
 
 | Taste | Was passiert |
 |---|---|
-| Pfeiltasten | nach vorne, hinten, links und rechts laufen (auch schräg). Er schaut immer in die Laufrichtung |
+| Pfeil hoch / runter | vorwärts und rückwärts laufen |
+| Pfeil links / rechts | er dreht sich um 90 Grad zu der Seite und läuft dorthin, die Kamera schwenkt hinter ihn |
+| Pfeil hoch + links / rechts | vorwärts laufen und dabei eine Kurve gehen |
 | Leertaste | mit dem goldenen Essstäbchen im Halbkreis (180 Grad) vor dem Körper schlagen |
 | Leertaste oder Enter | Spiel starten (Enter: neu starten) |
 
