@@ -11,7 +11,10 @@ const SETTINGS = {
   roomSize: ROOM_SIZE,     // Breite und Länge der Küche (steht in kitchen.js)
   wallHeight: WALL_HEIGHT,
   playerSpeed: 6,          // Laufgeschwindigkeit
-  playerTurnSpeed: 14,     // wie schnell er sich in die Laufrichtung dreht
+  playerTurnSpeed: 9,      // wie schnell er sich in eine neue Richtung dreht
+  curveSpeed: 2.2,         // wie stark er bei hoch + links/rechts eine Kurve läuft
+  backwardFactor: 0.7,     // rückwärts ist etwas langsamer
+  cameraFollow: 4,         // wie schnell die Kamera hinter ihn schwenkt (größer = schneller)
   playerRadius: 0.6,
   maxHealth: 6,            // in halben Herzen: 6 = 3 Herzen
   invulnerableTime: 1.2,   // Sekunden unverwundbar nach einem Treffer
@@ -574,6 +577,8 @@ const game = {
   health: SETTINGS.maxHealth,
   invulnerable: 0,
   heading: PLAYER_START.heading,
+  targetHeading: PLAYER_START.heading,
+  camYaw: PLAYER_START.heading,
   swingTimer: 0,
   swingCooldown: 0,
   swingHits: new Set(),
@@ -601,6 +606,8 @@ function resetGame() {
   game.health = SETTINGS.maxHealth;
   game.invulnerable = 0;
   game.heading = PLAYER_START.heading;
+  game.targetHeading = PLAYER_START.heading;
+  game.camYaw = PLAYER_START.heading;
   game.swingTimer = 0;
   game.swingCooldown = 0;
   player.group.position.set(PLAYER_START.x, 0, PLAYER_START.z);
@@ -628,6 +635,11 @@ window.addEventListener('keydown', (e) => {
     return;
   }
   if (game.state === 'playing' && e.code === 'Space' && !e.repeat) startSwing();
+  // Links oder rechts antippen (ohne hoch): eine Vierteldrehung zu dieser Seite
+  if (game.state === 'playing' && !e.repeat && !keys.ArrowUp) {
+    if (e.code === 'ArrowLeft') game.targetHeading += Math.PI / 2;
+    if (e.code === 'ArrowRight') game.targetHeading -= Math.PI / 2;
+  }
 });
 window.addEventListener('keyup', (e) => {
   keys[e.code] = false;
@@ -657,24 +669,27 @@ swingArc.position.y = 0.03;
 player.group.add(swingArc);
 
 function updatePlayer(dt) {
-  // Pfeiltasten: hoch = nach hinten in den Raum, runter = nach vorne, links und rechts = zur Seite
-  let mx = 0, mz = 0;
-  if (keys.ArrowUp) mz -= 1;
-  if (keys.ArrowDown) mz += 1;
-  if (keys.ArrowLeft) mx -= 1;
-  if (keys.ArrowRight) mx += 1;
-  const move = mx !== 0 || mz !== 0 ? 1 : 0;
+  // Steuerung (die Kamera schwenkt immer hinter ihn):
+  //   hoch           = vorwärts laufen
+  //   runter         = rückwärts laufen (er schaut weiter nach vorne)
+  //   links/rechts   = er dreht sich um 90 Grad zu der Seite und läuft dorthin
+  //   hoch + links/rechts = vorwärts laufen und dabei eine Kurve gehen
+  const side = (keys.ArrowLeft ? 1 : 0) - (keys.ArrowRight ? 1 : 0); // +1 links, -1 rechts
+  if (keys.ArrowUp && side !== 0) game.targetHeading += side * SETTINGS.curveSpeed * dt;
+
+  let move = 0;
+  if (keys.ArrowUp || side !== 0) move = 1;
+  if (keys.ArrowDown && !keys.ArrowUp) move = -SETTINGS.backwardFactor;
+
+  // Sanft zur Zielrichtung drehen
+  const diff = angleDiff(game.targetHeading, game.heading);
+  const step = SETTINGS.playerTurnSpeed * dt;
+  game.heading += THREE.MathUtils.clamp(diff, -step, step);
 
   const pos = player.group.position;
-  if (move) {
-    const len = Math.hypot(mx, mz);
-    pos.x += (mx / len) * SETTINGS.playerSpeed * dt;
-    pos.z += (mz / len) * SETTINGS.playerSpeed * dt;
-    // Gurken-Sushi Man schaut automatisch in die Richtung, in die er läuft
-    const target = Math.atan2(mx, mz);
-    const diff = angleDiff(target, game.heading);
-    const step = SETTINGS.playerTurnSpeed * dt;
-    game.heading += THREE.MathUtils.clamp(diff, -step, step);
+  if (move !== 0) {
+    pos.x += Math.sin(game.heading) * move * SETTINGS.playerSpeed * dt;
+    pos.z += Math.cos(game.heading) * move * SETTINGS.playerSpeed * dt;
   }
   resolveCollisions(pos, SETTINGS.playerRadius);
 
@@ -964,14 +979,15 @@ function updateParticles(dt) {
 // ------------------------------------------------------------
 const camLook = new THREE.Vector3();
 
-// Die Kamera dreht sich nicht mit, sie bleibt immer hinter ihm (Blick in den Raum hinein)
+// Die Kamera schwenkt weich hinter Gurken-Sushi Man, so sieht man ihn immer von hinten
 function cameraTarget() {
   const pos = player.group.position;
-  const camPos = new THREE.Vector3(pos.x, 4.6, pos.z + 6.8);
+  const fx = Math.sin(game.camYaw), fz = Math.cos(game.camYaw);
+  const camPos = new THREE.Vector3(pos.x - fx * 6.8, 4.6, pos.z - fz * 6.8);
   const limit = HALF - 0.5;
   camPos.x = THREE.MathUtils.clamp(camPos.x, -limit, limit);
   camPos.z = THREE.MathUtils.clamp(camPos.z, -limit, limit);
-  const look = new THREE.Vector3(pos.x, 1.0, pos.z - 3);
+  const look = new THREE.Vector3(pos.x + fx * 3, 1.0, pos.z + fz * 3);
   return { camPos, look };
 }
 
@@ -983,6 +999,7 @@ function snapCamera() {
 }
 
 function updateCamera(dt) {
+  game.camYaw += angleDiff(game.heading, game.camYaw) * (1 - Math.exp(-SETTINGS.cameraFollow * dt));
   const { camPos, look } = cameraTarget();
   const k = 1 - Math.exp(-6 * dt);
   camera.position.lerp(camPos, k);
