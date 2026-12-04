@@ -8,15 +8,15 @@ Das ist Antons Computerspiel. Ein 3D-Browserspiel, das man direkt im Browser spi
 
 Du bist **Gurken-Sushi Man**, ein Gurken-Maki mit rotem G/M-Umhang und einem goldenen Essstäbchen als Waffe.
 In einer Sushi-Küche lauern böse Avocados. Wenn eine Avocado Dich 2 Sekunden lang sieht,
-schießt sie ihren Kern auf Dich. Weich aus, versteck Dich hinter Kühlschrank, Herd und Kochinsel und besiege alle Avocados!
+schießt sie ihren Kern auf Dich. Weich aus, versteck Dich hinter Kühlschrank, Herd, Kochinsel, Aquarium, Reissäcken oder Sake-Fässern und besiege alle Avocados!
+Über niedrige Sachen wie Tisch, Hocker und Pflanzen können Avocados hinwegsehen und hinwegschießen.
 
 ## Steuerung
 
 | Taste | Was passiert |
 |---|---|
-| Pfeil hoch / runter | vorwärts und rückwärts laufen |
-| Pfeil links / rechts | drehen |
-| Leertaste | mit dem goldenen Essstäbchen kämpfen |
+| Pfeiltasten | nach vorne, hinten, links und rechts laufen (auch schräg). Er schaut immer in die Laufrichtung |
+| Leertaste | mit dem goldenen Essstäbchen im Halbkreis (180 Grad) vor dem Körper schlagen |
 | Leertaste oder Enter | Spiel starten (Enter: neu starten) |
 
 ## Regeln

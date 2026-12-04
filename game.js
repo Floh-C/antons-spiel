@@ -11,14 +11,14 @@ const SETTINGS = {
   roomSize: ROOM_SIZE,     // Breite und Länge der Küche (steht in kitchen.js)
   wallHeight: WALL_HEIGHT,
   playerSpeed: 6,          // Laufgeschwindigkeit
-  playerTurnSpeed: 2.6,    // Drehgeschwindigkeit
+  playerTurnSpeed: 14,     // wie schnell er sich in die Laufrichtung dreht
   playerRadius: 0.6,
   maxHealth: 6,            // in halben Herzen: 6 = 3 Herzen
   invulnerableTime: 1.2,   // Sekunden unverwundbar nach einem Treffer
 
-  swingTime: 0.3,          // so lange dauert ein Schlag mit dem Essstäbchen
-  swingCooldown: 0.45,
-  chopstickReach: 2.6,     // Reichweite (vom Spieler bis zur Avocado-Mitte)
+  swingTime: 0.18,         // so lange dauert ein Schlag mit dem Essstäbchen
+  swingCooldown: 0.32,
+  chopstickReach: 2.8,     // Reichweite (vom Spieler bis zur Avocado-Mitte)
   chopstickDamage: 50,
 
   avocadoHealth: 100,
@@ -320,7 +320,7 @@ function updateCape(p, time, flutter) {
   for (let i = 0; i < pos.count; i++) {
     const x = base[i * 3];
     const y = base[i * 3 + 1];
-    const down = (p.capeH / 2 - y) / p.capeH; // 0 oben, 1 unten
+    const down = THREE.MathUtils.clamp((p.capeH / 2 - y) / p.capeH, 0, 1); // 0 oben, 1 unten
     const hug = -Math.sqrt(Math.max(0.0001, R * R - x * x * 0.8));
     const flare = Math.pow(down, 1.4) * (0.12 + flutter * 0.55);
     const wave = Math.sin(time * (4 + flutter * 6) + y * 5 + x * 3) * (0.03 + flutter * 0.07) * down;
@@ -413,8 +413,14 @@ function buildAvocado(x, z) {
   group.position.set(x, 0, z);
   scene.add(group);
 
+  // Materialien, die bei einem Treffer weiß aufblitzen
+  const flashMats = [];
+  body.traverse((o) => {
+    if (o.isMesh && o.material !== pitMat && !flashMats.includes(o.material)) flashMats.push(o.material);
+  });
+
   return {
-    group, body, pit, pitMat, hpBar, hpFill,
+    group, body, pit, pitMat, hpBar, hpFill, flashMats,
     hp: SETTINGS.avocadoHealth,
     heading: Math.random() * Math.PI * 2,
     sightTimer: 0,
@@ -501,11 +507,11 @@ function segmentHitsBox(ax, az, bx, bz, box, pad = 0) {
 }
 
 function hasLineOfSight(ax, az, bx, bz) {
-  return !PILLARS.some((p) => segmentHitsBox(ax, az, bx, bz, p));
+  return !PILLARS.some((p) => p.blocksSight !== false && segmentHitsBox(ax, az, bx, bz, p));
 }
 
 function pointInPillar(x, z) {
-  return PILLARS.some((p) => Math.abs(x - p.x) < p.w / 2 && Math.abs(z - p.z) < p.d / 2);
+  return PILLARS.some((p) => p.blocksSight !== false && Math.abs(x - p.x) < p.w / 2 && Math.abs(z - p.z) < p.d / 2);
 }
 
 function angleDiff(a, b) {
@@ -570,7 +576,7 @@ const game = {
   heading: PLAYER_START.heading,
   swingTimer: 0,
   swingCooldown: 0,
-  swingHitDone: false,
+  swingHits: new Set(),
   avocados: [],
   pits: [],
   particles: [],
@@ -633,29 +639,43 @@ window.addEventListener('blur', () => {
 // ------------------------------------------------------------
 // Spieler: Laufen, Drehen, Kämpfen
 // ------------------------------------------------------------
-function forwardOf(heading) {
-  return new THREE.Vector3(Math.sin(heading), 0, Math.cos(heading));
-}
-
 function startSwing() {
   if (game.swingCooldown > 0) return;
   game.swingTimer = SETTINGS.swingTime;
   game.swingCooldown = SETTINGS.swingCooldown;
-  game.swingHitDone = false;
+  game.swingHits = new Set();
   sounds.swing();
 }
 
-function updatePlayer(dt) {
-  if (keys.ArrowLeft) game.heading += SETTINGS.playerTurnSpeed * dt;
-  if (keys.ArrowRight) game.heading -= SETTINGS.playerTurnSpeed * dt;
+// Halbkreis auf dem Boden, der beim Schlag kurz aufleuchtet
+const swingArc = new THREE.Mesh(
+  new THREE.RingGeometry(0.7, SETTINGS.chopstickReach, 32, 1, Math.PI, Math.PI),
+  new THREE.MeshBasicMaterial({ color: 0xffd54f, transparent: true, opacity: 0, depthWrite: false })
+);
+swingArc.rotation.x = -Math.PI / 2;
+swingArc.position.y = 0.03;
+player.group.add(swingArc);
 
-  let move = 0;
-  if (keys.ArrowUp) move += 1;
-  if (keys.ArrowDown) move -= 0.6;
+function updatePlayer(dt) {
+  // Pfeiltasten: hoch = nach hinten in den Raum, runter = nach vorne, links und rechts = zur Seite
+  let mx = 0, mz = 0;
+  if (keys.ArrowUp) mz -= 1;
+  if (keys.ArrowDown) mz += 1;
+  if (keys.ArrowLeft) mx -= 1;
+  if (keys.ArrowRight) mx += 1;
+  const move = mx !== 0 || mz !== 0 ? 1 : 0;
 
   const pos = player.group.position;
-  const fwd = forwardOf(game.heading);
-  pos.addScaledVector(fwd, move * SETTINGS.playerSpeed * dt);
+  if (move) {
+    const len = Math.hypot(mx, mz);
+    pos.x += (mx / len) * SETTINGS.playerSpeed * dt;
+    pos.z += (mz / len) * SETTINGS.playerSpeed * dt;
+    // Gurken-Sushi Man schaut automatisch in die Richtung, in die er läuft
+    const target = Math.atan2(mx, mz);
+    const diff = angleDiff(target, game.heading);
+    const step = SETTINGS.playerTurnSpeed * dt;
+    game.heading += THREE.MathUtils.clamp(diff, -step, step);
+  }
   resolveCollisions(pos, SETTINGS.playerRadius);
 
   // Nicht durch Avocados hindurchlaufen
@@ -690,35 +710,39 @@ function updatePlayer(dt) {
     player.group.visible = true;
   }
 
-  // Essstäbchen-Schlag: von rechts nach links vor dem Körper vorbei
+  // Essstäbchen-Schlag: ein halber Kreis (180 Grad) von rechts nach links vor dem Körper
   game.swingCooldown = Math.max(0, game.swingCooldown - dt);
 
   if (game.swingTimer > 0) {
     game.swingTimer -= dt;
     const p = 1 - Math.max(0, game.swingTimer) / SETTINGS.swingTime; // 0 bis 1
-    player.armPivot.rotation.set(0.1, THREE.MathUtils.lerp(-1.5, 1.2, p), 0, 'YXZ');
-    player.chopstickHolder.rotation.set(-0.1, 0, 0);
-    if (!game.swingHitDone && p >= 0.4) {
-      game.swingHitDone = true;
-      checkChopstickHit();
-    }
+    const angle = THREE.MathUtils.lerp(-Math.PI / 2, Math.PI / 2, p);
+    player.armPivot.rotation.set(0.15, angle, 0, 'YXZ');
+    player.chopstickHolder.rotation.set(-0.15, 0, 0);
+    swingArc.material.opacity = 0.45 * Math.sin(p * Math.PI);
+    checkChopstickHit(angle);
   } else {
+    swingArc.material.opacity = 0;
     restPose(player);
   }
 }
 
-function checkChopstickHit() {
+// Trifft jede Avocado im Halbkreis vor dem Körper, sobald das Stäbchen bei ihr vorbeikommt
+function checkChopstickHit(stickAngle) {
   const pos = player.group.position;
-  const fwd = forwardOf(game.heading);
   for (const a of game.avocados) {
-    if (!a.alive) continue;
-    const to = new THREE.Vector3().subVectors(a.group.position, pos);
-    to.y = 0;
-    const dist = to.length();
+    if (!a.alive || game.swingHits.has(a)) continue;
+    const dx = a.group.position.x - pos.x;
+    const dz = a.group.position.z - pos.z;
+    const dist = Math.hypot(dx, dz);
     if (dist > SETTINGS.chopstickReach) continue;
-    to.normalize();
-    if (fwd.dot(to) < 0.35) continue; // Avocado muss vor einem stehen
-    damageAvocado(a, SETTINGS.chopstickDamage, to);
+    // Winkel der Avocado: 0 = genau vorne, -90 Grad = rechts, +90 Grad = links
+    const angle = angleDiff(Math.atan2(dx, dz), game.heading);
+    const tolerance = dist < 1.6 ? 0.5 : 0.25; // ganz nah: etwas großzügiger
+    if (angle < -Math.PI / 2 - tolerance || angle > Math.PI / 2 + tolerance) continue; // hinter ihm
+    if (angle > stickAngle + tolerance) continue; // Stäbchen ist noch nicht dort
+    game.swingHits.add(a);
+    damageAvocado(a, SETTINGS.chopstickDamage, new THREE.Vector3(dx, 0, dz).normalize());
   }
 }
 
@@ -817,8 +841,10 @@ function updateAvocados(dt) {
     if (a.flashTimer > 0) {
       a.flashTimer -= dt;
       a.body.scale.setScalar(1 + a.flashTimer * 0.8);
+      for (const m of a.flashMats) m.emissive.setScalar(Math.max(0, a.flashTimer) * 4);
     } else {
       a.body.scale.setScalar(1);
+      for (const m of a.flashMats) m.emissive.setScalar(0);
     }
 
     // Lebensbalken
@@ -938,14 +964,14 @@ function updateParticles(dt) {
 // ------------------------------------------------------------
 const camLook = new THREE.Vector3();
 
+// Die Kamera dreht sich nicht mit, sie bleibt immer hinter ihm (Blick in den Raum hinein)
 function cameraTarget() {
   const pos = player.group.position;
-  const fwd = forwardOf(game.heading);
-  const camPos = pos.clone().addScaledVector(fwd, -6.5).setY(4.4);
+  const camPos = new THREE.Vector3(pos.x, 4.6, pos.z + 6.8);
   const limit = HALF - 0.5;
   camPos.x = THREE.MathUtils.clamp(camPos.x, -limit, limit);
   camPos.z = THREE.MathUtils.clamp(camPos.z, -limit, limit);
-  const look = pos.clone().addScaledVector(fwd, 3).setY(1.0);
+  const look = new THREE.Vector3(pos.x, 1.0, pos.z - 3);
   return { camPos, look };
 }
 
