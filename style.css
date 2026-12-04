@@ -52,6 +52,7 @@ canvas {
 }
 
 #overlay .box {
+  position: relative;
   background: #fff;
   border: 6px solid #1f3d17;
   border-radius: 20px;
@@ -121,4 +122,12 @@ kbd {
 
 @keyframes blink {
   50% { opacity: 0.4; }
+}
+
+#version {
+  position: absolute;
+  right: 14px;
+  bottom: 8px;
+  font-size: 13px;
+  color: #999;
 }

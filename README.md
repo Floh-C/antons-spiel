@@ -37,3 +37,5 @@ Lokal ausprobieren: im Ordner `python3 -m http.server` starten und http://localh
 (einfach die Datei doppelklicken klappt wegen der JavaScript-Module nicht).
 
 Gebaut mit [Three.js](https://threejs.org/), ohne Build-Schritt.
+
+Bei jeder neuen Version die Zahl `VERSION` in `game.js` und die `?v=...` Angaben in `index.html` und beim Import von `kitchen.js` um 1 erhöhen. Die Version steht klein unten rechts im Startfenster, und durch das `?v=` lädt der Browser sicher die neuen Dateien.

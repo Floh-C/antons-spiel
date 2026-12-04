@@ -2,7 +2,11 @@
 // Alles ist aus einfachen 3D-Formen gebaut (Zylinder, Kugeln, Kisten).
 
 import * as THREE from 'three';
-import { buildKitchen, updateKitchen, OBSTACLES, ROOM_SIZE, WALL_HEIGHT } from './kitchen.js';
+import { buildKitchen, updateKitchen, OBSTACLES, ROOM_SIZE, WALL_HEIGHT } from './kitchen.js?v=5';
+
+// Versionsnummer: bei jeder neuen Version um 1 erhöhen (auch in index.html bei ?v=...)
+export const VERSION = 5;
+document.getElementById('version').textContent = `v${VERSION}`;
 
 // ------------------------------------------------------------
 // Einstellungen (hier kann man das Spiel leicht verändern)
