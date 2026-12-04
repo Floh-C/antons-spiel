@@ -55,10 +55,26 @@ canvas {
   background: #fff;
   border: 6px solid #1f3d17;
   border-radius: 20px;
-  padding: 24px 36px;
-  max-width: 560px;
+  padding: 20px 32px 20px 12px;
+  max-width: 880px;
+  max-height: 92vh;
+  overflow: auto;
+  display: flex;
+  align-items: center;
+  gap: 12px;
   text-align: center;
   box-shadow: 0 8px 30px rgba(0, 0, 0, 0.35);
+}
+
+#hero {
+  width: 300px;
+  height: 380px;
+  flex-shrink: 0;
+}
+
+@media (max-width: 760px) {
+  #overlay .box { flex-direction: column; padding: 16px; }
+  #hero { width: 220px; height: 260px; }
 }
 
 #overlay h1 {
