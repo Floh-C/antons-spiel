@@ -2,13 +2,14 @@
 // Alles ist aus einfachen 3D-Formen gebaut (Zylinder, Kugeln, Kisten).
 
 import * as THREE from 'three';
+import { buildKitchen, updateKitchen, OBSTACLES, ROOM_SIZE, WALL_HEIGHT } from './kitchen.js';
 
 // ------------------------------------------------------------
 // Einstellungen (hier kann man das Spiel leicht verändern)
 // ------------------------------------------------------------
 const SETTINGS = {
-  roomSize: 40,            // Breite und Länge des weißen Raums
-  wallHeight: 4,
+  roomSize: ROOM_SIZE,     // Breite und Länge der Küche (steht in kitchen.js)
+  wallHeight: WALL_HEIGHT,
   playerSpeed: 6,          // Laufgeschwindigkeit
   playerTurnSpeed: 2.6,    // Drehgeschwindigkeit
   playerRadius: 0.6,
@@ -31,12 +32,8 @@ const SETTINGS = {
 
 const HALF = SETTINGS.roomSize / 2;
 
-// Säulen im Raum, hinter denen man sich verstecken kann
-const PILLARS = [
-  { x: -6, z: -3, w: 2, d: 2 },
-  { x: 7, z: 1, w: 2, d: 2 },
-  { x: 1, z: -11, w: 4, d: 1.5 },
-];
+// Hindernisse (Theken, Herd, Kühlschrank) stehen in kitchen.js
+const PILLARS = OBSTACLES;
 
 const AVOCADO_SPAWNS = [
   { x: -11, z: -10 },
@@ -57,7 +54,6 @@ renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 document.body.prepend(renderer.domElement);
 
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0xffffff);
 
 const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 200);
 
@@ -80,111 +76,264 @@ window.addEventListener('resize', () => {
 });
 
 // ------------------------------------------------------------
-// Der weiße Raum
+// Die Sushi-Küche (siehe kitchen.js)
 // ------------------------------------------------------------
-function buildRoom() {
-  const floor = new THREE.Mesh(
-    new THREE.PlaneGeometry(SETTINGS.roomSize, SETTINGS.roomSize),
-    new THREE.MeshStandardMaterial({ color: 0xf7f7f7, roughness: 0.9 })
-  );
-  floor.rotation.x = -Math.PI / 2;
-  floor.receiveShadow = true;
-  scene.add(floor);
-
-  // Ganz feine Linien auf dem Boden, damit man sieht, dass man sich bewegt
-  const grid = new THREE.GridHelper(SETTINGS.roomSize, 20, 0xe2e2e2, 0xe2e2e2);
-  grid.position.y = 0.01;
-  scene.add(grid);
-
-  const wallMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.95 });
-  const h = SETTINGS.wallHeight;
-  const walls = [
-    { x: 0, z: -HALF, w: SETTINGS.roomSize, d: 0.4 },
-    { x: 0, z: HALF, w: SETTINGS.roomSize, d: 0.4 },
-    { x: -HALF, z: 0, w: 0.4, d: SETTINGS.roomSize },
-    { x: HALF, z: 0, w: 0.4, d: SETTINGS.roomSize },
-  ];
-  for (const wl of walls) {
-    const wall = new THREE.Mesh(new THREE.BoxGeometry(wl.w, h, wl.d), wallMat);
-    wall.position.set(wl.x, h / 2, wl.z);
-    wall.receiveShadow = true;
-    scene.add(wall);
-  }
-
-  const pillarMat = new THREE.MeshStandardMaterial({ color: 0xeeeeee, roughness: 0.8 });
-  for (const p of PILLARS) {
-    const pillar = new THREE.Mesh(new THREE.BoxGeometry(p.w, h, p.d), pillarMat);
-    pillar.position.set(p.x, h / 2, p.z);
-    pillar.castShadow = true;
-    pillar.receiveShadow = true;
-    scene.add(pillar);
-  }
-}
-buildRoom();
+buildKitchen(scene);
 
 // ------------------------------------------------------------
 // Gurken-Sushi Man (Gurken-Maki)
 // ------------------------------------------------------------
 const mat = (color, extra = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.7, ...extra });
+// Fester Zufall, damit die Reiskörner immer gleich aussehen
+function seededRandom(seed) {
+  let s = seed;
+  return () => {
+    s = (s * 16807) % 2147483647;
+    return (s - 1) / 2147483646;
+  };
+}
 
-function buildPlayer() {
+// Deckel oben und unten: Nori-Rand, Reiskörner und ein Gurkenstück in der Mitte
+function makeRiceTexture() {
+  const size = 512;
+  const c = document.createElement('canvas');
+  c.width = c.height = size;
+  const g = c.getContext('2d');
+  const mid = size / 2;
+
+  g.fillStyle = '#1c3a1a';
+  g.fillRect(0, 0, size, size);
+  g.fillStyle = '#fbfbf7';
+  g.beginPath();
+  g.arc(mid, mid, size * 0.45, 0, Math.PI * 2);
+  g.fill();
+
+  // Reiskörner
+  const rnd = seededRandom(7);
+  g.lineWidth = 3;
+  for (let i = 0; i < 110; i++) {
+    const a = rnd() * Math.PI * 2;
+    const r = size * (0.08 + rnd() * 0.34);
+    const x = mid + Math.cos(a) * r;
+    const y = mid + Math.sin(a) * r;
+    g.save();
+    g.translate(x, y);
+    g.rotate(rnd() * Math.PI);
+    g.fillStyle = '#ffffff';
+    g.strokeStyle = '#c9c9c0';
+    g.beginPath();
+    g.ellipse(0, 0, 15, 9, 0, 0, Math.PI * 2);
+    g.fill();
+    g.stroke();
+    g.restore();
+  }
+
+  // Gurkenstück (wie ein Tortenstück, mit dunkelgrüner Schale oben)
+  const wedge = (radius, color) => {
+    g.fillStyle = color;
+    g.beginPath();
+    g.moveTo(mid, mid + radius * 0.55);
+    g.arc(mid, mid + radius * 0.55, radius, -Math.PI / 2 - 0.62, -Math.PI / 2 + 0.62);
+    g.closePath();
+    g.fill();
+  };
+  wedge(120, '#2f6b1f');
+  wedge(104, '#8fd14f');
+  g.fillStyle = '#d9f2a6';
+  g.beginPath();
+  g.ellipse(mid, mid - 10, 14, 20, 0, 0, Math.PI * 2);
+  g.fill();
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+// Umhang mit G/M
+function makeCapeTexture() {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 256;
+  const g = c.getContext('2d');
+  g.fillStyle = '#d32f2f';
+  g.fillRect(0, 0, 256, 256);
+  g.strokeStyle = '#8e1414';
+  g.lineWidth = 14;
+  g.strokeRect(0, 0, 256, 256);
+  g.font = 'bold 110px Arial, sans-serif';
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.lineWidth = 10;
+  g.strokeStyle = '#5a0a0a';
+  g.strokeText('G/M', 128, 118);
+  g.fillStyle = '#ffd54f';
+  g.fillText('G/M', 128, 118);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+// Goldenes Essstäbchen mit Beschriftung
+function makeChopstickTexture() {
+  const c = document.createElement('canvas');
+  c.width = 64;
+  c.height = 1024;
+  const g = c.getContext('2d');
+  const grad = g.createLinearGradient(0, 0, 64, 0);
+  grad.addColorStop(0, '#b8860b');
+  grad.addColorStop(0.5, '#ffe27a');
+  grad.addColorStop(1, '#b8860b');
+  g.fillStyle = grad;
+  g.fillRect(0, 0, 64, 1024);
+  g.save();
+  g.translate(32, 512);
+  g.rotate(Math.PI / 2);
+  g.font = 'bold 40px Arial, sans-serif';
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.fillStyle = '#6b4500';
+  g.fillText('GOLDENES ESSSTÄBCHEN', 0, 0);
+  g.restore();
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+const RICE_TEXTURE = makeRiceTexture();
+const CAPE_TEXTURE = makeCapeTexture();
+const CHOPSTICK_TEXTURE = makeChopstickTexture();
+
+// Dünner Stock von Punkt a nach Punkt b (für Arme, Beine, Fühler)
+function stick(a, b, radius, material) {
+  const dir = new THREE.Vector3().subVectors(b, a);
+  const len = dir.length();
+  const m = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, len, 8), material);
+  m.position.copy(a).addScaledVector(dir, 0.5);
+  m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
+  m.castShadow = true;
+  return m;
+}
+
+const LEG_HEIGHT = 0.45;
+const BODY_HEIGHT = 1.0;
+const BODY_RADIUS = 0.6;
+
+// Baut Gurken-Sushi Man. Vorne ist +Z, seine rechte Hand ist bei -X.
+function buildPlayer(targetScene) {
   const group = new THREE.Group();
   const body = new THREE.Group();
   group.add(body);
 
-  const height = 0.9;
-  // Außen: dunkelgrünes Nori-Algenblatt
-  const nori = new THREE.Mesh(new THREE.CylinderGeometry(0.6, 0.6, height, 40), mat(0x1c3a1a, { roughness: 0.5 }));
-  // Weißer Reis
-  const rice = new THREE.Mesh(new THREE.CylinderGeometry(0.54, 0.54, height + 0.02, 40), mat(0xffffff, { roughness: 1 }));
-  // Grüne Gurke in der Mitte
-  const cucumber = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, height + 0.04, 24), mat(0x7cc242, { roughness: 0.4 }));
-  const cucumberSkin = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.25, height + 0.035, 24), mat(0x2f6b1f));
-  for (const m of [nori, rice, cucumberSkin, cucumber]) {
-    m.position.y = height / 2 + 0.12;
-    m.castShadow = true;
-    body.add(m);
-  }
+  const limbMat = mat(0x14290f);
+  const bodyY = LEG_HEIGHT + BODY_HEIGHT / 2;
 
-  // Augen und Mund vorne (vorne ist +Z)
+  // Körper: Nori außen, Reis und Gurke auf Deckel und Boden
+  const noriMat = mat(0x1c3a1a, { roughness: 0.55 });
+  const riceMat = new THREE.MeshStandardMaterial({ map: RICE_TEXTURE, roughness: 0.9 });
+  const torso = new THREE.Mesh(
+    new THREE.CylinderGeometry(BODY_RADIUS, BODY_RADIUS, BODY_HEIGHT, 48),
+    [noriMat, riceMat, riceMat]
+  );
+  torso.position.y = bodyY;
+  torso.castShadow = true;
+  body.add(torso);
+
+  // Gesicht vorne: zwei Punktaugen und ein Lächeln
   const eyeWhite = mat(0xffffff, { roughness: 0.3 });
   const eyeBlack = mat(0x111111, { roughness: 0.2 });
   for (const side of [-1, 1]) {
-    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.13, 16, 16), eyeWhite);
-    eye.position.set(side * 0.2, 0.75, 0.53);
-    const pupil = new THREE.Mesh(new THREE.SphereGeometry(0.065, 12, 12), eyeBlack);
-    pupil.position.set(side * 0.2, 0.76, 0.65);
+    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.11, 16, 16), eyeWhite);
+    eye.position.set(side * 0.2, bodyY + 0.2, 0.55);
+    const pupil = new THREE.Mesh(new THREE.SphereGeometry(0.055, 12, 12), eyeBlack);
+    pupil.position.set(side * 0.2, bodyY + 0.2, 0.65);
     body.add(eye, pupil);
   }
-  const smile = new THREE.Mesh(new THREE.TorusGeometry(0.12, 0.025, 8, 16, Math.PI), mat(0xff6f6f));
-  smile.position.set(0, 0.5, 0.6);
+  const smile = new THREE.Mesh(new THREE.TorusGeometry(0.14, 0.025, 8, 20, Math.PI), mat(0xff8a80));
+  smile.position.set(0, bodyY - 0.02, 0.6);
   smile.rotation.z = Math.PI;
   body.add(smile);
 
-  // Kleine Füße
+  const topY = LEG_HEIGHT + BODY_HEIGHT;
+
+  // Beine: dünne Stöcke mit kleinen Füßen
+  const legs = [];
   for (const side of [-1, 1]) {
-    const foot = new THREE.Mesh(new THREE.SphereGeometry(0.16, 12, 12), mat(0x14290f));
-    foot.scale.set(1, 0.6, 1.4);
-    foot.position.set(side * 0.28, 0.1, 0.1);
-    foot.castShadow = true;
-    body.add(foot);
+    const hip = new THREE.Group();
+    hip.position.set(side * 0.3, LEG_HEIGHT, 0);
+    hip.add(stick(new THREE.Vector3(0, 0, 0), new THREE.Vector3(side * 0.12, -LEG_HEIGHT + 0.05, 0), 0.035, limbMat));
+    const foot = new THREE.Mesh(new THREE.SphereGeometry(0.09, 10, 10), limbMat);
+    foot.scale.set(1, 0.6, 1.6);
+    foot.position.set(side * 0.12, -LEG_HEIGHT + 0.05, 0.06);
+    hip.add(foot);
+    group.add(hip);
+    legs.push(hip);
   }
 
-  // Das goldene Essstäbchen (sitzt an einem Drehpunkt rechts am Körper)
-  const chopstickPivot = new THREE.Group();
-  chopstickPivot.position.set(-0.62, 0.6, 0);
-  const gold = new THREE.MeshStandardMaterial({
-    color: 0xffc629, metalness: 0.6, roughness: 0.25, emissive: 0x5a3c00, emissiveIntensity: 0.4,
-  });
-  const chopstick = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.055, 1.7, 12), gold);
-  chopstick.rotation.x = Math.PI / 2; // liegt jetzt entlang +Z
-  chopstick.position.z = 0.85;
-  chopstick.castShadow = true;
-  chopstickPivot.add(chopstick);
-  group.add(chopstickPivot);
+  // Linker Arm (bei +X): angewinkelter Stockarm
+  const shoulderL = new THREE.Vector3(BODY_RADIUS - 0.02, bodyY + 0.05, 0);
+  const elbowL = new THREE.Vector3(BODY_RADIUS + 0.35, bodyY - 0.05, 0.05);
+  const handL = new THREE.Vector3(BODY_RADIUS + 0.25, bodyY - 0.4, 0.15);
+  body.add(stick(shoulderL, elbowL, 0.035, limbMat), stick(elbowL, handL, 0.035, limbMat));
 
-  scene.add(group);
-  return { group, body, chopstickPivot };
+  // Rechter Arm mit dem goldenen Essstäbchen. Der Drehpunkt ist die Schulter.
+  const armPivot = new THREE.Group();
+  armPivot.position.set(-BODY_RADIUS + 0.02, bodyY + 0.05, 0);
+  armPivot.add(stick(new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, 0, 0.5), 0.035, limbMat));
+  const hand = new THREE.Mesh(new THREE.SphereGeometry(0.06, 10, 10), limbMat);
+  hand.position.z = 0.5;
+  armPivot.add(hand);
+
+  const chopstickHolder = new THREE.Group();
+  chopstickHolder.position.z = 0.5;
+  const gold = new THREE.MeshStandardMaterial({
+    map: CHOPSTICK_TEXTURE, metalness: 0.5, roughness: 0.3, emissive: 0x5a3c00, emissiveIntensity: 0.35,
+  });
+  const chopstick = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.06, 1.8, 16), gold);
+  chopstick.rotation.x = Math.PI / 2; // liegt entlang +Z, die Spitze zeigt nach vorne
+  chopstick.position.z = 0.6;
+  chopstick.castShadow = true;
+  chopstickHolder.add(chopstick);
+  armPivot.add(chopstickHolder);
+  body.add(armPivot);
+
+  // Umhang auf dem Rücken mit G/M, flattert beim Laufen
+  const capeW = 1.15, capeH = 0.85;
+  const capeGeo = new THREE.PlaneGeometry(capeW, capeH, 12, 16);
+  capeGeo.rotateY(Math.PI); // Vorderseite zeigt nach hinten, damit man G/M von hinten lesen kann
+  const capeBase = capeGeo.attributes.position.array.slice();
+  const cape = new THREE.Mesh(capeGeo, new THREE.MeshStandardMaterial({
+    map: CAPE_TEXTURE, side: THREE.DoubleSide, roughness: 0.8,
+  }));
+  cape.position.y = topY - 0.05 - capeH / 2;
+  cape.castShadow = true;
+  body.add(cape);
+
+  if (targetScene) targetScene.add(group);
+  return { group, body, armPivot, chopstickHolder, legs, cape, capeBase, capeH };
+}
+
+// Lässt den Umhang wehen. flutter: 0 = steht still, 1 = rennt
+function updateCape(p, time, flutter) {
+  const pos = p.cape.geometry.attributes.position;
+  const base = p.capeBase;
+  const R = BODY_RADIUS + 0.06;
+  for (let i = 0; i < pos.count; i++) {
+    const x = base[i * 3];
+    const y = base[i * 3 + 1];
+    const down = (p.capeH / 2 - y) / p.capeH; // 0 oben, 1 unten
+    const hug = -Math.sqrt(Math.max(0.0001, R * R - x * x * 0.8));
+    const flare = Math.pow(down, 1.4) * (0.12 + flutter * 0.55);
+    const wave = Math.sin(time * (4 + flutter * 6) + y * 5 + x * 3) * (0.03 + flutter * 0.07) * down;
+    pos.setXYZ(i, x * (1 + down * 0.25), y + flare * 0.35 * flutter, hug - flare + wave);
+  }
+  pos.needsUpdate = true;
+  p.cape.geometry.computeVertexNormals();
+}
+
+// Ruhehaltung: Arm zur Seite, Essstäbchen senkrecht nach oben (wie in der Zeichnung)
+function restPose(p) {
+  p.armPivot.rotation.set(0.25, -1.25, 0, 'YXZ');
+  p.chopstickHolder.rotation.set(-Math.PI / 2 - 0.25, 0, 0);
 }
 
 // ------------------------------------------------------------
@@ -412,7 +561,7 @@ function showOverlay(title, text, startText) {
 // ------------------------------------------------------------
 // Spielzustand
 // ------------------------------------------------------------
-const player = buildPlayer();
+const player = buildPlayer(scene);
 
 const game = {
   state: 'start', // start, playing, gameover, won
@@ -450,6 +599,8 @@ function resetGame() {
   game.swingCooldown = 0;
   player.group.position.set(PLAYER_START.x, 0, PLAYER_START.z);
   player.group.visible = true;
+  restPose(player);
+  updateCape(player, 0, 0);
   for (const s of AVOCADO_SPAWNS) game.avocados.push(buildAvocado(s.x, s.z));
   snapCamera();
   updateHud();
@@ -463,7 +614,8 @@ window.addEventListener('keydown', (e) => {
   if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) e.preventDefault();
   keys[e.code] = true;
 
-  if (game.state !== 'playing' && (e.code === 'Enter' || e.code === 'NumpadEnter')) {
+  const startKey = e.code === 'Enter' || e.code === 'NumpadEnter' || e.code === 'Space';
+  if (game.state !== 'playing' && startKey && !e.repeat && !overlayEl.classList.contains('hidden')) {
     resetGame();
     game.state = 'playing';
     overlayEl.classList.add('hidden');
@@ -523,8 +675,12 @@ function updatePlayer(dt) {
 
   // Wackeln beim Laufen
   const t = performance.now() / 1000;
-  player.body.position.y = move !== 0 ? Math.abs(Math.sin(t * 12)) * 0.12 : 0;
-  player.body.rotation.z = move !== 0 ? Math.sin(t * 12) * 0.06 : 0;
+  player.body.position.y = move !== 0 ? Math.abs(Math.sin(t * 12)) * 0.08 : 0;
+  player.body.rotation.z = move !== 0 ? Math.sin(t * 12) * 0.05 : 0;
+  player.legs[0].rotation.x = move !== 0 ? Math.sin(t * 12) * 0.6 : 0;
+  player.legs[1].rotation.x = move !== 0 ? -Math.sin(t * 12) * 0.6 : 0;
+  game.flutter = THREE.MathUtils.lerp(game.flutter || 0, move !== 0 ? 1 : 0, 1 - Math.exp(-4 * dt));
+  updateCape(player, t, game.flutter);
 
   // Blinken, wenn man gerade getroffen wurde
   if (game.invulnerable > 0) {
@@ -536,18 +692,18 @@ function updatePlayer(dt) {
 
   // Essstäbchen-Schlag: von rechts nach links vor dem Körper vorbei
   game.swingCooldown = Math.max(0, game.swingCooldown - dt);
-  const pivot = player.chopstickPivot;
+
   if (game.swingTimer > 0) {
     game.swingTimer -= dt;
     const p = 1 - Math.max(0, game.swingTimer) / SETTINGS.swingTime; // 0 bis 1
-    pivot.rotation.set(-0.15, THREE.MathUtils.lerp(-1.5, 1.3, p), 0, 'YXZ');
+    player.armPivot.rotation.set(0.1, THREE.MathUtils.lerp(-1.5, 1.2, p), 0, 'YXZ');
+    player.chopstickHolder.rotation.set(-0.1, 0, 0);
     if (!game.swingHitDone && p >= 0.4) {
       game.swingHitDone = true;
       checkChopstickHit();
     }
   } else {
-    // Ruheposition: Stäbchen schräg nach oben gehalten
-    pivot.rotation.set(-0.9, -0.35, 0, 'YXZ');
+    restPose(player);
   }
 }
 
@@ -684,7 +840,7 @@ const flyingPitMat = mat(0x7a4a21, { roughness: 0.45, emissive: 0x551100, emissi
 function shootPit(a) {
   const start = new THREE.Vector3();
   a.pit.getWorldPosition(start);
-  const target = player.group.position.clone().setY(0.55);
+  const target = player.group.position.clone().setY(0.95);
   const vel = target.sub(start).normalize().multiplyScalar(SETTINGS.pitSpeed);
 
   const mesh = new THREE.Mesh(pitGeo, flyingPitMat);
@@ -712,8 +868,8 @@ function updatePits(dt) {
       continue;
     }
 
-    const playerCenter = new THREE.Vector3(ppos.x, 0.6, ppos.z);
-    if (game.state === 'playing' && m.distanceTo(playerCenter) < 0.85) {
+    const playerCenter = new THREE.Vector3(ppos.x, 0.95, ppos.z);
+    if (game.state === 'playing' && m.distanceTo(playerCenter) < 0.9) {
       p.life = 0;
       hurtPlayer();
     }
@@ -731,12 +887,12 @@ function hurtPlayer() {
   sounds.hurt();
   flashEl.style.opacity = '1';
   setTimeout(() => (flashEl.style.opacity = '0'), 120);
-  spawnParticles(player.group.position.clone().setY(0.6), 0xffffff, 10);
+  spawnParticles(player.group.position.clone().setY(0.95), 0xffffff, 10);
   updateHud();
   if (game.health <= 0) {
     game.state = 'gameover';
     player.group.visible = false;
-    spawnParticles(player.group.position.clone().setY(0.6), 0x7cc242, 25);
+    spawnParticles(player.group.position.clone().setY(0.95), 0x7cc242, 25);
     setTimeout(() => showOverlay('Game Over', 'Die Avocados haben Gurken-Sushi Man erwischt.',
       'Drücke <kbd>Enter</kbd> zum Neustart'), 800);
   }
@@ -785,11 +941,11 @@ const camLook = new THREE.Vector3();
 function cameraTarget() {
   const pos = player.group.position;
   const fwd = forwardOf(game.heading);
-  const camPos = pos.clone().addScaledVector(fwd, -6.5).setY(4.2);
+  const camPos = pos.clone().addScaledVector(fwd, -6.5).setY(4.4);
   const limit = HALF - 0.5;
   camPos.x = THREE.MathUtils.clamp(camPos.x, -limit, limit);
   camPos.z = THREE.MathUtils.clamp(camPos.z, -limit, limit);
-  const look = pos.clone().addScaledVector(fwd, 3).setY(0.8);
+  const look = pos.clone().addScaledVector(fwd, 3).setY(1.0);
   return { camPos, look };
 }
 
@@ -821,8 +977,37 @@ function loop() {
   updateParticles(dt);
   updateCamera(dt);
 
+  updateKitchen(performance.now() / 1000);
   renderer.render(scene, camera);
+  renderHero(performance.now() / 1000);
   requestAnimationFrame(loop);
+}
+
+// ------------------------------------------------------------
+// Startbildschirm: Gurken-Sushi Man von vorne
+// ------------------------------------------------------------
+const heroCanvas = document.getElementById('hero');
+const heroRenderer = new THREE.WebGLRenderer({ canvas: heroCanvas, antialias: true, alpha: true });
+heroRenderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+heroRenderer.setSize(heroCanvas.clientWidth, heroCanvas.clientHeight, false);
+const heroScene = new THREE.Scene();
+heroScene.add(new THREE.HemisphereLight(0xffffff, 0xcfd8dc, 1.8));
+const heroSun = new THREE.DirectionalLight(0xffffff, 1.5);
+heroSun.position.set(3, 5, 6);
+heroScene.add(heroSun);
+const heroCam = new THREE.PerspectiveCamera(32, heroCanvas.clientWidth / heroCanvas.clientHeight, 0.1, 50);
+heroCam.position.set(0, 2.3, 5.6);
+heroCam.lookAt(0, 0.95, 0);
+const hero = buildPlayer(heroScene);
+restPose(hero);
+
+function renderHero(time) {
+  if (overlayEl.classList.contains('hidden')) return;
+  // Leicht hin und her drehen, damit man auch den Umhang sieht
+  hero.group.rotation.y = 0.35 + Math.sin(time * 0.8) * 0.55;
+  hero.body.position.y = Math.abs(Math.sin(time * 2)) * 0.05;
+  updateCape(hero, time, 0.35);
+  heroRenderer.render(heroScene, heroCam);
 }
 
 resetGame();

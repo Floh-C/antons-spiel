@@ -6,9 +6,9 @@ Das ist Antons Computerspiel. Ein 3D-Browserspiel, das man direkt im Browser spi
 
 ## Die Spielidee
 
-Du bist **Gurken-Sushi Man**, ein Gurken-Maki mit einem goldenen Essstäbchen als Waffe.
-In einem weißen Raum lauern böse Avocados. Wenn eine Avocado Dich 2 Sekunden lang sieht,
-schießt sie ihren Kern auf Dich. Weich aus, versteck Dich hinter den Säulen und besiege alle Avocados!
+Du bist **Gurken-Sushi Man**, ein Gurken-Maki mit rotem G/M-Umhang und einem goldenen Essstäbchen als Waffe.
+In einer Sushi-Küche lauern böse Avocados. Wenn eine Avocado Dich 2 Sekunden lang sieht,
+schießt sie ihren Kern auf Dich. Weich aus, versteck Dich hinter Kühlschrank, Herd und Kochinsel und besiege alle Avocados!
 
 ## Steuerung
 
@@ -17,7 +17,7 @@ schießt sie ihren Kern auf Dich. Weich aus, versteck Dich hinter den Säulen un
 | Pfeil hoch / runter | vorwärts und rückwärts laufen |
 | Pfeil links / rechts | drehen |
 | Leertaste | mit dem goldenen Essstäbchen kämpfen |
-| Enter | Spiel starten / neu starten |
+| Leertaste oder Enter | Spiel starten (Enter: neu starten) |
 
 ## Regeln
 
@@ -27,7 +27,8 @@ schießt sie ihren Kern auf Dich. Weich aus, versteck Dich hinter den Säulen un
 
 ## Für Bastler
 
-Alles steckt in `game.js`. Ganz oben gibt es `SETTINGS`, dort kann man z.B. die Geschwindigkeit,
+Die Spielregeln und Gurken-Sushi Man stecken in `game.js`, die Küche in `kitchen.js`.
+Ganz oben in `game.js` gibt es `SETTINGS`, dort kann man z.B. die Geschwindigkeit,
 die Lebensenergie oder die Zeit bis zum Schuss ändern. Die Positionen der Avocados stehen in `AVOCADO_SPAWNS`.
 
 Lokal ausprobieren: im Ordner `python3 -m http.server` starten und http://localhost:8000 öffnen
