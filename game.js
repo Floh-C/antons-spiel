@@ -2,10 +2,10 @@
 // Alles ist aus einfachen 3D-Formen gebaut (Zylinder, Kugeln, Kisten).
 
 import * as THREE from 'three';
-import { buildKitchen, updateKitchen, OBSTACLES, ROOM_SIZE, WALL_HEIGHT } from './kitchen.js?v=7';
+import { buildKitchen, updateKitchen, OBSTACLES, ROOM_SIZE, WALL_HEIGHT } from './kitchen.js?v=8';
 
 // Versionsnummer: bei jeder neuen Version um 1 erhöhen (auch in index.html bei ?v=...)
-export const VERSION = 7;
+export const VERSION = 8;
 document.getElementById('version').textContent = `v${VERSION}`;
 
 // ------------------------------------------------------------
@@ -35,6 +35,8 @@ const SETTINGS = {
   avocadoTurnSpeed: 3.0,
   pitSpeed: 11,
   pitDamage: 1,            // 1 = ein halbes Herz
+  waveDelay: 1.8,          // Sekunden Pause, bevor die nächste Welle herunterfällt
+  dropHeight: 9,           // aus dieser Höhe fallen die Avocados
   soyPickupRadius: 1.8,    // so nah muss man an einem Sojasoßenpäckchen sein
 };
 
@@ -51,10 +53,20 @@ const SOY_SPAWNS = [
   { x: -5, z: -15 },
 ];
 
-const AVOCADO_SPAWNS = [
-  { x: -11, z: -10 },
-  { x: 11, z: -9 },
-  { x: 12, z: 9 },
+// Avocado-Wellen: erst die erste Welle, dann fallen die nächsten von der Decke
+const AVOCADO_WAVES = [
+  [
+    { x: -11, z: -10 },
+    { x: 11, z: -9 },
+    { x: 12, z: 9 },
+  ],
+  [
+    { x: -7, z: 7 },
+    { x: 9, z: -6 },
+    { x: -3, z: -6 },
+    { x: 11, z: 12 },
+    { x: 0, z: -16 },
+  ],
 ];
 
 const PLAYER_START = { x: 0, z: 15, heading: Math.PI };
@@ -479,6 +491,8 @@ const sounds = {
   hurt: () => beep(160, 0.3, 'sawtooth', 0.1, 60),
   pop: () => beep(700, 0.25, 'triangle', 0.12, 1400),
   bonus: () => { beep(523, 0.1, 'sine', 0.1); setTimeout(() => beep(784, 0.1, 'sine', 0.1), 90); setTimeout(() => beep(1047, 0.1, 'sine', 0.1), 180); setTimeout(() => beep(1568, 0.3, 'sine', 0.1), 270); },
+  thud: () => beep(120, 0.25, 'square', 0.12, 50),
+  alarm: () => { beep(440, 0.15, 'square', 0.07); setTimeout(() => beep(330, 0.15, 'square', 0.07), 180); setTimeout(() => beep(440, 0.15, 'square', 0.07), 360); },
   heal: () => { beep(660, 0.12, 'sine', 0.1); setTimeout(() => beep(880, 0.12, 'sine', 0.1), 110); setTimeout(() => beep(1320, 0.25, 'sine', 0.1), 220); },
   win: () => { beep(523, 0.15, 'square', 0.06); setTimeout(() => beep(659, 0.15, 'square', 0.06), 150); setTimeout(() => beep(784, 0.3, 'square', 0.06), 300); },
 };
@@ -578,7 +592,7 @@ function updateHud() {
   if (game.bonus > 0) html += heartSvg(game.bonus >= 2 ? 'full' : 'half', true);
   heartsEl.innerHTML = html;
   const alive = game.avocados.filter((a) => a.alive).length;
-  enemiesEl.textContent = `🥑 Avocados übrig: ${alive}`;
+  enemiesEl.textContent = `Welle ${game.wave + 1}/${AVOCADO_WAVES.length}  ·  🥑 Avocados übrig: ${alive}`;
 }
 
 function showOverlay(title, text, startText) {
@@ -605,6 +619,8 @@ const game = {
   swingCooldown: 0,
   swingHits: new Set(),
   avocados: [],
+  wave: 0,
+  nextWaveTimer: 0,
   pits: [],
   soys: [],
   particles: [],
@@ -616,6 +632,7 @@ function clearLevel() {
   for (const a of game.avocados) {
     scene.remove(a.group);
     scene.remove(a.hpBar);
+    if (a.shadow) scene.remove(a.shadow);
   }
   for (const p of game.pits) scene.remove(p.mesh);
   for (const p of game.particles) scene.remove(p.mesh);
@@ -643,7 +660,9 @@ function resetGame() {
   player.group.visible = true;
   restPose(player);
   updateCape(player, 0, 0);
-  for (const s of AVOCADO_SPAWNS) game.avocados.push(buildAvocado(s.x, s.z));
+  game.wave = 0;
+  game.nextWaveTimer = 0;
+  for (const s of AVOCADO_WAVES[0]) game.avocados.push(buildAvocado(s.x, s.z));
   for (const s of SOY_SPAWNS) game.soys.push(buildSoyPacket(s.x, s.z));
   snapCamera();
   updateHud();
@@ -728,7 +747,7 @@ function updatePlayer(dt) {
 
   // Nicht durch Avocados hindurchlaufen
   for (const a of game.avocados) {
-    if (!a.alive) continue;
+    if (!a.alive || a.falling) continue;
     const dx = pos.x - a.group.position.x;
     const dz = pos.z - a.group.position.z;
     const d = Math.hypot(dx, dz);
@@ -779,7 +798,7 @@ function updatePlayer(dt) {
 function checkChopstickHit(stickAngle) {
   const pos = player.group.position;
   for (const a of game.avocados) {
-    if (!a.alive || game.swingHits.has(a)) continue;
+    if (!a.alive || a.falling || game.swingHits.has(a)) continue;
     const dx = a.group.position.x - pos.x;
     const dz = a.group.position.z - pos.z;
     const dist = Math.hypot(dx, dz);
@@ -810,13 +829,77 @@ function damageAvocado(a, amount, dir) {
     sounds.pop();
     spawnParticles(a.group.position.clone().setY(1), 0x2c4a17, 20);
     updateHud();
-    if (game.avocados.every((x) => !x.alive)) {
+    if (game.avocados.every((x) => !x.alive) && game.wave < AVOCADO_WAVES.length - 1) {
+      // Nächste Welle ankündigen, sie fällt gleich von der Decke
+      game.nextWaveTimer = SETTINGS.waveDelay;
+      const count = AVOCADO_WAVES[game.wave + 1].length;
+      showBanner(`Achtung! ${count} Avocados fallen von der Decke!`);
+      sounds.alarm();
+    } else if (game.avocados.every((x) => !x.alive)) {
       game.state = 'won';
       sounds.win();
       setTimeout(() => showOverlay('Gewonnen!', 'Gurken-Sushi Man hat alle Avocados besiegt!',
         'Drücke <kbd>Enter</kbd> für eine neue Runde'), 700);
     }
   }
+}
+
+// Die nächste Welle: Avocados fallen von der Decke, ein Schatten am Boden zeigt, wo sie landen
+function spawnWave(index) {
+  game.wave = index;
+  for (const s of AVOCADO_WAVES[index]) {
+    const a = buildAvocado(s.x, s.z);
+    a.falling = true;
+    a.vy = -2 - Math.random() * 3; // nicht alle gleichzeitig
+    a.group.position.y = SETTINGS.dropHeight + Math.random() * 4;
+    a.shadow = new THREE.Mesh(
+      new THREE.CircleGeometry(0.9, 24),
+      new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.15, depthWrite: false })
+    );
+    a.shadow.rotation.x = -Math.PI / 2;
+    a.shadow.position.set(s.x, 0.04, s.z);
+    scene.add(a.shadow);
+    game.avocados.push(a);
+  }
+  updateHud();
+}
+
+function landAvocado(a) {
+  a.falling = false;
+  a.group.position.y = 0;
+  a.landTimer = 0.35;
+  a.sightTimer = 0;
+  scene.remove(a.shadow);
+  a.shadow = null;
+  sounds.thud();
+  spawnParticles(a.group.position.clone().setY(0.2), 0xd7b98e, 12);
+  // Wer darunter steht, wird zur Seite geschubst
+  const pos = player.group.position;
+  const dx = pos.x - a.group.position.x;
+  const dz = pos.z - a.group.position.z;
+  const d = Math.hypot(dx, dz);
+  if (d < 1.5) {
+    const nx = d > 0.01 ? dx / d : 1;
+    const nz = d > 0.01 ? dz / d : 0;
+    pos.x = a.group.position.x + nx * 1.6;
+    pos.z = a.group.position.z + nz * 1.6;
+    resolveCollisions(pos, SETTINGS.playerRadius);
+  }
+}
+
+const bannerEl = document.getElementById('banner');
+let bannerTimeout = null;
+function showBanner(text) {
+  bannerEl.textContent = text;
+  bannerEl.classList.add('show');
+  clearTimeout(bannerTimeout);
+  bannerTimeout = setTimeout(() => bannerEl.classList.remove('show'), 2800);
+}
+
+function updateWaves(dt) {
+  if (game.state !== 'playing' || game.nextWaveTimer <= 0) return;
+  game.nextWaveTimer -= dt;
+  if (game.nextWaveTimer <= 0) spawnWave(game.wave + 1);
 }
 
 function updateAvocados(dt) {
@@ -835,6 +918,26 @@ function updateAvocados(dt) {
         if (a.dying <= 0) scene.remove(a.group);
       }
       continue;
+    }
+
+    // Von der Decke fallen
+    if (a.falling) {
+      a.vy -= 25 * dt;
+      apos.y = Math.max(0, apos.y + a.vy * dt);
+      a.group.rotation.y += dt * 6;
+      const k = 1 - apos.y / SETTINGS.dropHeight; // 0 oben, 1 am Boden
+      a.shadow.scale.setScalar(0.4 + k * 0.8);
+      a.shadow.material.opacity = 0.15 + k * 0.4;
+      a.hpBar.position.set(apos.x, 2.6 + apos.y, apos.z);
+      a.hpBar.quaternion.copy(camera.quaternion);
+      if (apos.y <= 0) landAvocado(a);
+      continue;
+    }
+    if (a.landTimer > 0) {
+      a.landTimer -= dt;
+      const q = Math.max(0, a.landTimer) / 0.35;
+      a.group.scale.set(1 + q * 0.35, 1 - q * 0.45, 1 + q * 0.35);
+      if (a.landTimer <= 0) a.group.scale.setScalar(1);
     }
 
     // Rückstoß nach einem Treffer
@@ -896,7 +999,7 @@ function updateAvocados(dt) {
     }
 
     // Lebensbalken
-    a.hpBar.position.set(apos.x, 2.6, apos.z);
+    a.hpBar.position.set(apos.x, 2.6 + apos.y, apos.z);
     a.hpBar.quaternion.copy(camera.quaternion);
     const frac = a.hp / SETTINGS.avocadoHealth;
     a.hpFill.scale.x = Math.max(0.001, frac);
@@ -1088,6 +1191,7 @@ function hurtPlayer() {
 }
 
 game.hurtPlayer = hurtPlayer; // zum Ausprobieren in der Browser-Konsole
+game.damageAvocado = damageAvocado;
 
 // ------------------------------------------------------------
 // Kleine Krümel-Effekte
@@ -1165,6 +1269,7 @@ function loop() {
   const dt = Math.min(clock.getDelta(), 0.05);
 
   if (game.state === 'playing') updatePlayer(dt);
+  updateWaves(dt);
   updateAvocados(dt);
   updatePits(dt);
   updateParticles(dt);
