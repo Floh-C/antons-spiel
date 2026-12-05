@@ -2,10 +2,10 @@
 // Alles ist aus einfachen 3D-Formen gebaut (Zylinder, Kugeln, Kisten).
 
 import * as THREE from 'three';
-import { buildKitchen, updateKitchen, OBSTACLES, ROOM_SIZE, WALL_HEIGHT } from './kitchen.js?v=5';
+import { buildKitchen, updateKitchen, OBSTACLES, ROOM_SIZE, WALL_HEIGHT } from './kitchen.js?v=6';
 
 // Versionsnummer: bei jeder neuen Version um 1 erhöhen (auch in index.html bei ?v=...)
-export const VERSION = 5;
+export const VERSION = 6;
 document.getElementById('version').textContent = `v${VERSION}`;
 
 // ------------------------------------------------------------
@@ -35,12 +35,21 @@ const SETTINGS = {
   avocadoTurnSpeed: 3.0,
   pitSpeed: 11,
   pitDamage: 1,            // 1 = ein halbes Herz
+  soyPickupRadius: 1.8,    // so nah muss man an einem Sojasoßenpäckchen sein
 };
 
 const HALF = SETTINGS.roomSize / 2;
 
 // Hindernisse (Theken, Herd, Kühlschrank) stehen in kitchen.js
 const PILLARS = OBSTACLES;
+
+// Hier liegen die Sojasoßenpäckchen (füllen die Herzen wieder auf)
+const SOY_SPAWNS = [
+  { x: -15, z: -6 },
+  { x: 15, z: 6 },
+  { x: 5, z: 9 },
+  { x: -5, z: -15 },
+];
 
 const AVOCADO_SPAWNS = [
   { x: -11, z: -10 },
@@ -469,6 +478,7 @@ const sounds = {
   shoot: () => beep(500, 0.18, 'triangle', 0.12, 150),
   hurt: () => beep(160, 0.3, 'sawtooth', 0.1, 60),
   pop: () => beep(700, 0.25, 'triangle', 0.12, 1400),
+  heal: () => { beep(660, 0.12, 'sine', 0.1); setTimeout(() => beep(880, 0.12, 'sine', 0.1), 110); setTimeout(() => beep(1320, 0.25, 'sine', 0.1), 220); },
   win: () => { beep(523, 0.15, 'square', 0.06); setTimeout(() => beep(659, 0.15, 'square', 0.06), 150); setTimeout(() => beep(784, 0.3, 'square', 0.06), 300); },
 };
 
@@ -589,6 +599,7 @@ const game = {
   swingHits: new Set(),
   avocados: [],
   pits: [],
+  soys: [],
   particles: [],
   player,
 };
@@ -601,9 +612,14 @@ function clearLevel() {
   }
   for (const p of game.pits) scene.remove(p.mesh);
   for (const p of game.particles) scene.remove(p.mesh);
+  for (const p of game.soys) {
+    scene.remove(p.group);
+    scene.remove(p.ring);
+  }
   game.avocados = [];
   game.pits = [];
   game.particles = [];
+  game.soys = [];
 }
 
 function resetGame() {
@@ -620,6 +636,7 @@ function resetGame() {
   restPose(player);
   updateCape(player, 0, 0);
   for (const s of AVOCADO_SPAWNS) game.avocados.push(buildAvocado(s.x, s.z));
+  for (const s of SOY_SPAWNS) game.soys.push(buildSoyPacket(s.x, s.z));
   snapCamera();
   updateHud();
 }
@@ -639,7 +656,10 @@ window.addEventListener('keydown', (e) => {
     overlayEl.classList.add('hidden');
     return;
   }
-  if (game.state === 'playing' && e.code === 'Space' && !e.repeat) startSwing();
+  if (game.state === 'playing' && e.code === 'Space' && !e.repeat) {
+    // In der Nähe eines Sojasoßenpäckchens: aufsammeln statt schlagen
+    if (!tryCollectSoy()) startSwing();
+  }
   // Links oder rechts antippen (ohne hoch): eine Vierteldrehung zu dieser Seite
   if (game.state === 'playing' && !e.repeat && !keys.ArrowUp) {
     if (e.code === 'ArrowLeft') game.targetHeading += Math.PI / 2;
@@ -926,6 +946,110 @@ function updatePits(dt) {
   });
 }
 
+// ------------------------------------------------------------
+// Sojasoßenpäckchen: aufsammeln mit der Leertaste, füllt alle Herzen wieder auf
+// ------------------------------------------------------------
+function makeSoyLabel() {
+  const c = document.createElement('canvas');
+  c.width = 128;
+  c.height = 160;
+  const g = c.getContext('2d');
+  g.fillStyle = '#3e1f0d';
+  g.fillRect(0, 0, 128, 160);
+  // Gezackter Rand oben und unten wie bei einem echten Päckchen
+  g.fillStyle = '#c62828';
+  g.fillRect(0, 0, 128, 18);
+  g.fillRect(0, 142, 128, 18);
+  g.fillStyle = '#fff8e1';
+  g.beginPath();
+  g.ellipse(64, 80, 50, 34, 0, 0, Math.PI * 2);
+  g.fill();
+  g.fillStyle = '#c62828';
+  g.font = 'bold 30px Arial, sans-serif';
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.fillText('SOJA', 64, 72);
+  g.font = 'bold 15px Arial, sans-serif';
+  g.fillStyle = '#3e1f0d';
+  g.fillText('SOSSE', 64, 96);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+const SOY_LABEL = makeSoyLabel();
+
+function buildSoyPacket(x, z) {
+  const group = new THREE.Group();
+  const side = mat(0x3e1f0d, { roughness: 0.3 });
+  const face = new THREE.MeshStandardMaterial({ map: SOY_LABEL, roughness: 0.35, emissive: 0x331100, emissiveIntensity: 0.3 });
+  // Materialien: rechts, links, oben, unten, vorne, hinten
+  const packet = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.88, 0.12), [side, side, side, side, face, face]);
+  packet.castShadow = true;
+  group.add(packet);
+  group.position.set(x, 0.9, z);
+  scene.add(group);
+
+  // Leuchtender Ring am Boden, damit man die Päckchen gut findet
+  const ring = new THREE.Mesh(
+    new THREE.RingGeometry(0.55, 0.75, 32),
+    new THREE.MeshBasicMaterial({ color: 0xffd54f, transparent: true, opacity: 0.6, depthWrite: false })
+  );
+  ring.rotation.x = -Math.PI / 2;
+  ring.position.set(x, 0.03, z);
+  scene.add(ring);
+
+  return { group, ring, x, z, collected: false, phase: Math.random() * 10 };
+}
+
+function nearestSoy() {
+  const pos = player.group.position;
+  let best = null;
+  let bestD = SETTINGS.soyPickupRadius;
+  for (const p of game.soys) {
+    if (p.collected) continue;
+    const d = Math.hypot(p.x - pos.x, p.z - pos.z);
+    if (d < bestD) {
+      best = p;
+      bestD = d;
+    }
+  }
+  return best;
+}
+
+function tryCollectSoy() {
+  const p = nearestSoy();
+  if (!p || game.health >= SETTINGS.maxHealth) return false;
+  p.collected = true;
+  scene.remove(p.group);
+  scene.remove(p.ring);
+  game.health = SETTINGS.maxHealth;
+  sounds.heal();
+  spawnParticles(new THREE.Vector3(p.x, 0.9, p.z), 0xe53935, 16);
+  updateHud();
+  return true;
+}
+
+const promptEl = document.getElementById('prompt');
+function updateSoys(dt) {
+  const t = performance.now() / 1000;
+  for (const p of game.soys) {
+    if (p.collected) continue;
+    p.group.rotation.y += dt * 1.8;
+    p.group.position.y = 0.9 + Math.sin(t * 2.5 + p.phase) * 0.12;
+    p.ring.material.opacity = 0.35 + Math.sin(t * 4 + p.phase) * 0.25;
+  }
+  // Hinweis unten am Bildschirm, wenn man nah genug ist
+  const near = game.state === 'playing' ? nearestSoy() : null;
+  if (near) {
+    promptEl.textContent = game.health < SETTINGS.maxHealth
+      ? 'Leertaste: Sojasoße nehmen (volle Herzen!)'
+      : 'Deine Herzen sind schon voll. Heb sie Dir für später auf!';
+    promptEl.classList.add('show');
+  } else {
+    promptEl.classList.remove('show');
+  }
+}
+
 function hurtPlayer() {
   if (game.invulnerable > 0) return;
   game.health = Math.max(0, game.health - SETTINGS.pitDamage);
@@ -1023,6 +1147,7 @@ function loop() {
   updateAvocados(dt);
   updatePits(dt);
   updateParticles(dt);
+  updateSoys(dt);
   updateCamera(dt);
 
   updateKitchen(performance.now() / 1000);
