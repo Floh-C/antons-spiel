@@ -6,7 +6,7 @@ Das ist Antons Computerspiel. Ein 3D-Browserspiel, das man direkt im Browser spi
 
 ## Die Spielidee
 
-Du bist **Gurken-Sushi Man**, ein Gurken-Maki mit rotem G/M-Umhang und einem goldenen Essstäbchen als Waffe.
+Du bist **Gurken-Sushi Man**, ein Gurken-Maki mit rotem G'/S-Umhang und einem goldenen Essstäbchen als Waffe.
 In einer Sushi-Küche lauern böse Avocados. Wenn eine Avocado Dich 2 Sekunden lang sieht,
 schießt sie ihren Kern auf Dich. Weich aus, versteck Dich hinter Kühlschrank, Herd, Kochinsel, Aquarium, Reissäcken oder Sake-Fässern und besiege alle Avocados!
 Über niedrige Sachen wie Tisch, Hocker und Pflanzen können Avocados hinwegsehen und hinwegschießen.

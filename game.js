@@ -156,7 +156,8 @@ function makeRiceTexture() {
   return tex;
 }
 
-// Umhang mit G/M
+// Umhang mit Schrift (hier kann man die Buchstaben ändern)
+const CAPE_TEXT = "G'/S";
 function makeCapeTexture() {
   const c = document.createElement('canvas');
   c.width = 256;
@@ -167,14 +168,14 @@ function makeCapeTexture() {
   g.strokeStyle = '#8e1414';
   g.lineWidth = 14;
   g.strokeRect(0, 0, 256, 256);
-  g.font = 'bold 110px Arial, sans-serif';
+  g.font = 'bold 100px Arial, sans-serif';
   g.textAlign = 'center';
   g.textBaseline = 'middle';
   g.lineWidth = 10;
   g.strokeStyle = '#5a0a0a';
-  g.strokeText('G/M', 128, 118);
+  g.strokeText(CAPE_TEXT, 128, 118);
   g.fillStyle = '#ffd54f';
-  g.fillText('G/M', 128, 118);
+  g.fillText(CAPE_TEXT, 128, 118);
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
@@ -303,10 +304,10 @@ function buildPlayer(targetScene) {
   armPivot.add(chopstickHolder);
   body.add(armPivot);
 
-  // Umhang auf dem Rücken mit G/M, flattert beim Laufen
+  // Umhang auf dem Rücken mit Schrift, flattert beim Laufen
   const capeW = 1.15, capeH = 0.85;
   const capeGeo = new THREE.PlaneGeometry(capeW, capeH, 12, 16);
-  capeGeo.rotateY(Math.PI); // Vorderseite zeigt nach hinten, damit man G/M von hinten lesen kann
+  capeGeo.rotateY(Math.PI); // Vorderseite zeigt nach hinten, damit man die Schrift von hinten lesen kann
   const capeBase = capeGeo.attributes.position.array.slice();
   const cape = new THREE.Mesh(capeGeo, new THREE.MeshStandardMaterial({
     map: CAPE_TEXTURE, side: THREE.DoubleSide, roughness: 0.8,
