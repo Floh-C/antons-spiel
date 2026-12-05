@@ -2,10 +2,10 @@
 // Alles ist aus einfachen 3D-Formen gebaut (Zylinder, Kugeln, Kisten).
 
 import * as THREE from 'three';
-import { buildKitchen, updateKitchen, OBSTACLES, ROOM_SIZE, WALL_HEIGHT } from './kitchen.js?v=8';
+import { buildKitchen, updateKitchen, OBSTACLES, ROOM_SIZE, WALL_HEIGHT } from './kitchen.js?v=9';
 
 // Versionsnummer: bei jeder neuen Version um 1 erhöhen (auch in index.html bei ?v=...)
-export const VERSION = 8;
+export const VERSION = 9;
 document.getElementById('version').textContent = `v${VERSION}`;
 
 // ------------------------------------------------------------
@@ -37,6 +37,7 @@ const SETTINGS = {
   pitDamage: 1,            // 1 = ein halbes Herz
   waveDelay: 1.8,          // Sekunden Pause, bevor die nächste Welle herunterfällt
   dropHeight: 9,           // aus dieser Höhe fallen die Avocados
+  avocadoWalkSpeed: 2.6,   // so schnell laufen die Lauf-Avocados
   soyPickupRadius: 1.8,    // so nah muss man an einem Sojasoßenpäckchen sein
 };
 
@@ -66,6 +67,12 @@ const AVOCADO_WAVES = [
     { x: -3, z: -6 },
     { x: 11, z: 12 },
     { x: 0, z: -16 },
+  ],
+  // moves: true = diese Avocados laufen nach der Landung durch die Küche
+  [
+    { x: -10, z: -4, moves: true },
+    { x: 8, z: 6, moves: true },
+    { x: 0, z: -6, moves: true },
   ],
 ];
 
@@ -832,8 +839,11 @@ function damageAvocado(a, amount, dir) {
     if (game.avocados.every((x) => !x.alive) && game.wave < AVOCADO_WAVES.length - 1) {
       // Nächste Welle ankündigen, sie fällt gleich von der Decke
       game.nextWaveTimer = SETTINGS.waveDelay;
-      const count = AVOCADO_WAVES[game.wave + 1].length;
-      showBanner(`Achtung! ${count} Avocados fallen von der Decke!`);
+      const next = AVOCADO_WAVES[game.wave + 1];
+      const walkers = next.some((s) => s.moves);
+      showBanner(walkers
+        ? `Achtung! ${next.length} Avocados fallen von der Decke, und die laufen herum!`
+        : `Achtung! ${next.length} Avocados fallen von der Decke!`);
       sounds.alarm();
     } else if (game.avocados.every((x) => !x.alive)) {
       game.state = 'won';
@@ -849,6 +859,7 @@ function spawnWave(index) {
   game.wave = index;
   for (const s of AVOCADO_WAVES[index]) {
     const a = buildAvocado(s.x, s.z);
+    a.moves = !!s.moves;
     a.falling = true;
     a.vy = -2 - Math.random() * 3; // nicht alle gleichzeitig
     a.group.position.y = SETTINGS.dropHeight + Math.random() * 4;
@@ -862,6 +873,31 @@ function spawnWave(index) {
     game.avocados.push(a);
   }
   updateHud();
+}
+
+// Ein zufälliger freier Punkt in der Küche (nicht in Theken, Herd usw.)
+function randomWalkTarget() {
+  for (let i = 0; i < 30; i++) {
+    const x = (Math.random() * 2 - 1) * (HALF - 3);
+    const z = (Math.random() * 2 - 1) * (HALF - 3);
+    const free = PILLARS.every((p) => Math.abs(x - p.x) > p.w / 2 + 1.2 || Math.abs(z - p.z) > p.d / 2 + 1.2);
+    if (free) return { x, z };
+  }
+  return { x: 0, z: 0 };
+}
+
+// Avocados sollen nicht ineinander laufen
+function separateFromOthers(a) {
+  for (const o of game.avocados) {
+    if (o === a || !o.alive || o.falling) continue;
+    const dx = a.group.position.x - o.group.position.x;
+    const dz = a.group.position.z - o.group.position.z;
+    const d = Math.hypot(dx, dz);
+    if (d < 1.5 && d > 0.001) {
+      a.group.position.x = o.group.position.x + (dx / d) * 1.5;
+      a.group.position.z = o.group.position.z + (dz / d) * 1.5;
+    }
+  }
 }
 
 function landAvocado(a) {
@@ -940,6 +976,32 @@ function updateAvocados(dt) {
       if (a.landTimer <= 0) a.group.scale.setScalar(1);
     }
 
+    // Lauf-Avocados: hüpfen zu zufälligen Zielen durch die Küche.
+    // Kurz bevor sie schießen, bleiben sie stehen (so sieht man den Schuss kommen).
+    if (a.moves && a.landTimer <= 0) {
+      const aboutToShoot = a.sightTimer > SETTINGS.avocadoChargeTime - 0.7;
+      if (!a.walkTarget || a.walkTimer <= 0) {
+        a.walkTarget = randomWalkTarget();
+        a.walkTimer = 4 + Math.random() * 3;
+      }
+      a.walkTimer -= dt;
+      const wx = a.walkTarget.x - apos.x;
+      const wz = a.walkTarget.z - apos.z;
+      const wd = Math.hypot(wx, wz);
+      if (wd < 0.5) {
+        a.walkTarget = null;
+      } else if (!aboutToShoot) {
+        const before = apos.clone();
+        apos.x += (wx / wd) * SETTINGS.avocadoWalkSpeed * dt;
+        apos.z += (wz / wd) * SETTINGS.avocadoWalkSpeed * dt;
+        resolveCollisions(apos, 0.75);
+        separateFromOthers(a);
+        // Steckt fest (z.B. an einer Theke)? Dann neues Ziel suchen
+        if (before.distanceTo(apos) < SETTINGS.avocadoWalkSpeed * dt * 0.3) a.walkTimer = 0;
+        a.hop = (a.hop || 0) + dt * 9;
+      }
+    }
+
     // Rückstoß nach einem Treffer
     if (a.knockback.lengthSq() > 0.001) {
       apos.addScaledVector(a.knockback, dt);
@@ -986,7 +1048,7 @@ function updateAvocados(dt) {
     a.pitMat.emissiveIntensity = charge * charge * 1.2;
     const shake = charge > 0.7 ? (charge - 0.7) * 0.25 : 0;
     a.body.position.x = Math.sin(t * 60) * shake;
-    a.body.position.y = 1.05 + Math.sin(t * 2 + a.bobOffset) * 0.05;
+    a.body.position.y = 1.05 + Math.sin(t * 2 + a.bobOffset) * 0.05 + (a.moves ? Math.abs(Math.sin(a.hop || 0)) * 0.25 : 0);
 
     // Weiß aufblitzen bei Treffer
     if (a.flashTimer > 0) {
