@@ -2,10 +2,10 @@
 // Alles ist aus einfachen 3D-Formen gebaut (Zylinder, Kugeln, Kisten).
 
 import * as THREE from 'three';
-import { buildKitchen, updateKitchen, OBSTACLES, ROOM_SIZE, WALL_HEIGHT } from './kitchen.js?v=6';
+import { buildKitchen, updateKitchen, OBSTACLES, ROOM_SIZE, WALL_HEIGHT } from './kitchen.js?v=7';
 
 // Versionsnummer: bei jeder neuen Version um 1 erhöhen (auch in index.html bei ?v=...)
-export const VERSION = 6;
+export const VERSION = 7;
 document.getElementById('version').textContent = `v${VERSION}`;
 
 // ------------------------------------------------------------
@@ -478,6 +478,7 @@ const sounds = {
   shoot: () => beep(500, 0.18, 'triangle', 0.12, 150),
   hurt: () => beep(160, 0.3, 'sawtooth', 0.1, 60),
   pop: () => beep(700, 0.25, 'triangle', 0.12, 1400),
+  bonus: () => { beep(523, 0.1, 'sine', 0.1); setTimeout(() => beep(784, 0.1, 'sine', 0.1), 90); setTimeout(() => beep(1047, 0.1, 'sine', 0.1), 180); setTimeout(() => beep(1568, 0.3, 'sine', 0.1), 270); },
   heal: () => { beep(660, 0.12, 'sine', 0.1); setTimeout(() => beep(880, 0.12, 'sine', 0.1), 110); setTimeout(() => beep(1320, 0.25, 'sine', 0.1), 220); },
   win: () => { beep(523, 0.15, 'square', 0.06); setTimeout(() => beep(659, 0.15, 'square', 0.06), 150); setTimeout(() => beep(784, 0.3, 'square', 0.06), 300); },
 };
@@ -557,11 +558,14 @@ Object.assign(flashEl.style, {
 document.body.appendChild(flashEl);
 
 const HEART_PATH = 'M12 21s-7.5-4.6-10-9.3C.4 8.4 2.3 4 6.3 4c2.3 0 3.8 1.3 5.7 3.4C13.9 5.3 15.4 4 17.7 4c4 0 5.9 4.4 4.3 7.7C19.5 16.4 12 21 12 21z';
-function heartSvg(kind) {
-  const fill = kind === 'full' ? '#e53935' : kind === 'half' ? 'url(#halfHeart)' : '#dddddd';
-  return `<svg viewBox="0 0 24 24"><defs><linearGradient id="halfHeart">` +
-    `<stop offset="50%" stop-color="#e53935"/><stop offset="50%" stop-color="#dddddd"/></linearGradient></defs>` +
-    `<path d="${HEART_PATH}" fill="${fill}" stroke="#7a1010" stroke-width="1.2"/></svg>`;
+function heartSvg(kind, gold = false) {
+  const color = gold ? '#ffc629' : '#e53935';
+  const id = gold ? 'halfGold' : 'halfHeart';
+  const fill = kind === 'full' ? color : kind === 'half' ? `url(#${id})` : '#dddddd';
+  const stroke = gold ? '#8a5a00' : '#7a1010';
+  return `<svg viewBox="0 0 24 24"${gold ? ' class="gold"' : ''}><defs><linearGradient id="${id}">` +
+    `<stop offset="50%" stop-color="${color}"/><stop offset="50%" stop-color="#dddddd" stop-opacity="${gold ? 0 : 1}"/></linearGradient></defs>` +
+    `<path d="${HEART_PATH}" fill="${fill}" stroke="${stroke}" stroke-width="1.2"/></svg>`;
 }
 
 function updateHud() {
@@ -570,6 +574,8 @@ function updateHud() {
     const left = game.health - i * 2;
     html += heartSvg(left >= 2 ? 'full' : left === 1 ? 'half' : 'empty');
   }
+  // Goldenes Extra-Herz (von einem Sojasoßenpäckchen bei vollen Herzen)
+  if (game.bonus > 0) html += heartSvg(game.bonus >= 2 ? 'full' : 'half', true);
   heartsEl.innerHTML = html;
   const alive = game.avocados.filter((a) => a.alive).length;
   enemiesEl.textContent = `🥑 Avocados übrig: ${alive}`;
@@ -590,6 +596,7 @@ const player = buildPlayer(scene);
 const game = {
   state: 'start', // start, playing, gameover, won
   health: SETTINGS.maxHealth,
+  bonus: 0, // Extra-Herz in halben Herzen: 2 = ganzes Extra-Herz, 1 = halbes, 0 = keins
   invulnerable: 0,
   heading: PLAYER_START.heading,
   targetHeading: PLAYER_START.heading,
@@ -625,6 +632,7 @@ function clearLevel() {
 function resetGame() {
   clearLevel();
   game.health = SETTINGS.maxHealth;
+  game.bonus = 0;
   game.invulnerable = 0;
   game.heading = PLAYER_START.heading;
   game.targetHeading = PLAYER_START.heading;
@@ -1018,13 +1026,22 @@ function nearestSoy() {
 
 function tryCollectSoy() {
   const p = nearestSoy();
-  if (!p || game.health >= SETTINGS.maxHealth) return false;
+  if (!p) return false;
+  const full = game.health >= SETTINGS.maxHealth;
+  if (full && game.bonus >= 2) return false; // Extra-Herz ist schon voll
   p.collected = true;
   scene.remove(p.group);
   scene.remove(p.ring);
-  game.health = SETTINGS.maxHealth;
-  sounds.heal();
-  spawnParticles(new THREE.Vector3(p.x, 0.9, p.z), 0xe53935, 16);
+  if (full) {
+    // Herzen schon voll: es gibt ein goldenes Extra-Herz (hält 2 Avocado-Treffer aus)
+    game.bonus = 2;
+    sounds.bonus();
+    spawnParticles(new THREE.Vector3(p.x, 0.9, p.z), 0xffc629, 20);
+  } else {
+    game.health = SETTINGS.maxHealth;
+    sounds.heal();
+    spawnParticles(new THREE.Vector3(p.x, 0.9, p.z), 0xe53935, 16);
+  }
   updateHud();
   return true;
 }
@@ -1041,9 +1058,9 @@ function updateSoys(dt) {
   // Hinweis unten am Bildschirm, wenn man nah genug ist
   const near = game.state === 'playing' ? nearestSoy() : null;
   if (near) {
-    promptEl.textContent = game.health < SETTINGS.maxHealth
-      ? 'Leertaste: Sojasoße nehmen (volle Herzen!)'
-      : 'Deine Herzen sind schon voll. Heb sie Dir für später auf!';
+    if (game.health < SETTINGS.maxHealth) promptEl.textContent = 'Leertaste: Sojasoße nehmen (volle Herzen!)';
+    else if (game.bonus < 2) promptEl.textContent = 'Leertaste: Sojasoße nehmen (goldenes Extra-Herz!)';
+    else promptEl.textContent = 'Du hast schon ein Extra-Herz. Heb sie Dir für später auf!';
     promptEl.classList.add('show');
   } else {
     promptEl.classList.remove('show');
@@ -1052,7 +1069,9 @@ function updateSoys(dt) {
 
 function hurtPlayer() {
   if (game.invulnerable > 0) return;
-  game.health = Math.max(0, game.health - SETTINGS.pitDamage);
+  // Zuerst geht das goldene Extra-Herz kaputt, dann die normalen Herzen
+  if (game.bonus > 0) game.bonus = Math.max(0, game.bonus - SETTINGS.pitDamage);
+  else game.health = Math.max(0, game.health - SETTINGS.pitDamage);
   game.invulnerable = SETTINGS.invulnerableTime;
   sounds.hurt();
   flashEl.style.opacity = '1';
@@ -1067,6 +1086,8 @@ function hurtPlayer() {
       'Drücke <kbd>Enter</kbd> zum Neustart'), 800);
   }
 }
+
+game.hurtPlayer = hurtPlayer; // zum Ausprobieren in der Browser-Konsole
 
 // ------------------------------------------------------------
 // Kleine Krümel-Effekte

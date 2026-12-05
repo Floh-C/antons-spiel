@@ -25,7 +25,7 @@ schießt sie ihren Kern auf Dich. Weich aus, versteck Dich hinter Kühlschrank, 
 
 - Gurken-Sushi Man hat **3 Herzen**. Ein Avocado-Kern zieht ein **halbes Herz** ab. Nach 6 Treffern ist das Spiel vorbei.
 - Jede Avocado hat **100 Lebensenergie**. Ein Treffer mit dem Essstäbchen zieht **50** ab, also braucht man 2 Treffer.
-- In der Küche liegen **4 Sojasoßenpäckchen**. Stell Dich daneben und drück die **Leertaste**, dann sind alle Herzen wieder voll. Jedes Päckchen gibt es nur einmal pro Runde.
+- In der Küche liegen **4 Sojasoßenpäckchen**. Stell Dich daneben und drück die **Leertaste**, dann sind alle Herzen wieder voll. Sind die Herzen schon voll, gibt es stattdessen ein **goldenes Extra-Herz**. Es hält 2 Avocado-Treffer aus und geht vor den normalen Herzen kaputt. Jedes Päckchen gibt es nur einmal pro Runde.
 - Bevor eine Avocado schießt, glüht ihr Kern rot und sie zittert. Dann schnell weg!
 
 ## Für Bastler

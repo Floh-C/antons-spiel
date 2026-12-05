@@ -22,6 +22,10 @@ canvas {
   user-select: none;
 }
 
+#hearts svg.gold {
+  filter: drop-shadow(0 0 6px rgba(255, 198, 41, 0.9));
+}
+
 #hearts svg {
   width: 40px;
   height: 40px;
