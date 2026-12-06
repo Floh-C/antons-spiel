@@ -2,10 +2,11 @@
 // Alles ist aus einfachen 3D-Formen gebaut (Zylinder, Kugeln, Kisten).
 
 import * as THREE from 'three';
-import { buildKitchen, updateKitchen, OBSTACLES, ROOM_SIZE, WALL_HEIGHT } from './kitchen.js?v=9';
+import { buildKitchen, updateKitchen, OBSTACLES, ROOM_SIZE, WALL_HEIGHT } from './kitchen.js?v=10';
+import { buildRoof, updateRoof, ROOF, ROOF_OBSTACLES, ROOF_PLAYER_START, ROOF_BOSS_START, ROOF_SOY_SPAWNS, SKY_COLOR } from './roof.js?v=10';
 
 // Versionsnummer: bei jeder neuen Version um 1 erhöhen (auch in index.html bei ?v=...)
-export const VERSION = 9;
+export const VERSION = 10;
 document.getElementById('version').textContent = `v${VERSION}`;
 
 // ------------------------------------------------------------
@@ -38,6 +39,14 @@ const SETTINGS = {
   waveDelay: 1.8,          // Sekunden Pause, bevor die nächste Welle herunterfällt
   dropHeight: 9,           // aus dieser Höhe fallen die Avocados
   avocadoWalkSpeed: 2.6,   // so schnell laufen die Lauf-Avocados
+
+  // Der Avocado-Boss auf dem Dach
+  bossHealth: 500,
+  bossDamage: 1,           // 1 = ein halbes Herz
+  bossSpeed: 1.3,          // so schnell geht er auf Dich zu (wütend etwas schneller)
+  bossFirstThrow: 10,      // nach so vielen Sekunden wirft er die erste halbe Avocado
+  bossThrowEvery: 30,      // danach alle 30 Sekunden
+  bossSlamEvery: 5,        // wenn er wütend ist: so oft rammt er einen großen Kern in den Boden
   soyPickupRadius: 1.8,    // so nah muss man an einem Sojasoßenpäckchen sein
 };
 
@@ -500,6 +509,10 @@ const sounds = {
   bonus: () => { beep(523, 0.1, 'sine', 0.1); setTimeout(() => beep(784, 0.1, 'sine', 0.1), 90); setTimeout(() => beep(1047, 0.1, 'sine', 0.1), 180); setTimeout(() => beep(1568, 0.3, 'sine', 0.1), 270); },
   thud: () => beep(120, 0.25, 'square', 0.12, 50),
   alarm: () => { beep(440, 0.15, 'square', 0.07); setTimeout(() => beep(330, 0.15, 'square', 0.07), 180); setTimeout(() => beep(440, 0.15, 'square', 0.07), 360); },
+  portal: () => { for (let i = 0; i < 6; i++) setTimeout(() => beep(400 + i * 120, 0.15, 'sine', 0.08), i * 80); },
+  roar: () => beep(90, 0.7, 'sawtooth', 0.14, 45),
+  throwIt: () => beep(300, 0.3, 'triangle', 0.1, 700),
+  slam: () => { beep(70, 0.5, 'square', 0.18, 30); beep(140, 0.3, 'sawtooth', 0.08, 40); },
   heal: () => { beep(660, 0.12, 'sine', 0.1); setTimeout(() => beep(880, 0.12, 'sine', 0.1), 110); setTimeout(() => beep(1320, 0.25, 'sine', 0.1), 220); },
   win: () => { beep(523, 0.15, 'square', 0.06); setTimeout(() => beep(659, 0.15, 'square', 0.06), 150); setTimeout(() => beep(784, 0.3, 'square', 0.06), 300); },
 };
@@ -508,12 +521,30 @@ const sounds = {
 // Hilfsfunktionen für Kollisionen und Sichtlinie
 // ------------------------------------------------------------
 
+// Wo sind wir gerade? In der Küche oder auf dem Dach?
+function area() {
+  if (game.level === 'roof') return { cx: ROOF.x, cz: ROOF.z, half: ROOF.half - 0.2, obstacles: ROOF_OBSTACLES };
+  return { cx: 0, cz: 0, half: HALF, obstacles: PILLARS };
+}
+
 // Schiebt einen Kreis (x, z, Radius) aus Wänden und Säulen heraus
 function resolveCollisions(pos, radius) {
-  const limit = HALF - 0.2 - radius;
-  pos.x = THREE.MathUtils.clamp(pos.x, -limit, limit);
-  pos.z = THREE.MathUtils.clamp(pos.z, -limit, limit);
-  for (const p of PILLARS) {
+  const ar = area();
+  const limit = ar.half - 0.2 - radius;
+  pos.x = THREE.MathUtils.clamp(pos.x, ar.cx - limit, ar.cx + limit);
+  pos.z = THREE.MathUtils.clamp(pos.z, ar.cz - limit, ar.cz + limit);
+  // Große Kerne, die der Boss in den Boden gerammt hat
+  for (const bp of game.bigPits) {
+    if (bp.state !== 'stuck') continue;
+    const dx = pos.x - bp.x, dz = pos.z - bp.z;
+    const d = Math.hypot(dx, dz);
+    const minD = 1.1 + radius;
+    if (d < minD && d > 0.0001) {
+      pos.x = bp.x + (dx / d) * minD;
+      pos.z = bp.z + (dz / d) * minD;
+    }
+  }
+  for (const p of ar.obstacles) {
     const cx = THREE.MathUtils.clamp(pos.x, p.x - p.w / 2, p.x + p.w / 2);
     const cz = THREE.MathUtils.clamp(pos.z, p.z - p.d / 2, p.z + p.d / 2);
     const dx = pos.x - cx;
@@ -547,11 +578,11 @@ function segmentHitsBox(ax, az, bx, bz, box, pad = 0) {
 }
 
 function hasLineOfSight(ax, az, bx, bz) {
-  return !PILLARS.some((p) => p.blocksSight !== false && segmentHitsBox(ax, az, bx, bz, p));
+  return !area().obstacles.some((p) => p.blocksSight !== false && segmentHitsBox(ax, az, bx, bz, p));
 }
 
 function pointInPillar(x, z) {
-  return PILLARS.some((p) => p.blocksSight !== false && Math.abs(x - p.x) < p.w / 2 && Math.abs(z - p.z) < p.d / 2);
+  return area().obstacles.some((p) => p.blocksSight !== false && Math.abs(x - p.x) < p.w / 2 && Math.abs(z - p.z) < p.d / 2);
 }
 
 function angleDiff(a, b) {
@@ -599,7 +630,21 @@ function updateHud() {
   if (game.bonus > 0) html += heartSvg(game.bonus >= 2 ? 'full' : 'half', true);
   heartsEl.innerHTML = html;
   const alive = game.avocados.filter((a) => a.alive).length;
-  enemiesEl.textContent = `Welle ${game.wave + 1}/${AVOCADO_WAVES.length}  ·  🥑 Avocados übrig: ${alive}`;
+  if (game.level === 'roof') {
+    enemiesEl.textContent = alive > 0 ? `Dach  ·  Endboss + ${alive} kleine Avocado${alive > 1 ? 's' : ''}` : 'Dach  ·  Endboss';
+  } else if (game.portalOpen) {
+    enemiesEl.textContent = 'Alle besiegt! Ab in den Kühlschrank!';
+  } else {
+    enemiesEl.textContent = `Welle ${game.wave + 1}/${AVOCADO_WAVES.length}  ·  🥑 Avocados übrig: ${alive}`;
+  }
+  const bar = document.getElementById('bossbar');
+  if (game.boss) {
+    bar.classList.add('show');
+    bar.querySelector('.fill').style.width = `${(100 * game.boss.hp) / SETTINGS.bossHealth}%`;
+    bar.classList.toggle('angry', game.boss.angry);
+  } else {
+    bar.classList.remove('show');
+  }
 }
 
 function showOverlay(title, text, startText) {
@@ -631,6 +676,13 @@ const game = {
   pits: [],
   soys: [],
   particles: [],
+  level: 'kitchen',      // 'kitchen' oder 'roof'
+  checkpoint: 'kitchen', // nach Game Over auf dem Dach geht es beim Boss weiter
+  portalOpen: false,
+  teleport: 0,
+  boss: null,
+  bigPits: [],
+  shake: 0,
   player,
 };
 window.game = game; // praktisch zum Ausprobieren in der Browser-Konsole
@@ -647,10 +699,17 @@ function clearLevel() {
     scene.remove(p.group);
     scene.remove(p.ring);
   }
+  for (const bp of game.bigPits) removeBigPit(bp);
+  if (game.boss) {
+    scene.remove(game.boss.group);
+    for (const m of game.boss.extra) scene.remove(m);
+  }
   game.avocados = [];
   game.pits = [];
   game.particles = [];
   game.soys = [];
+  game.bigPits = [];
+  game.boss = null;
 }
 
 function resetGame() {
@@ -658,21 +717,33 @@ function resetGame() {
   game.health = SETTINGS.maxHealth;
   game.bonus = 0;
   game.invulnerable = 0;
-  game.heading = PLAYER_START.heading;
-  game.targetHeading = PLAYER_START.heading;
-  game.camYaw = PLAYER_START.heading;
   game.swingTimer = 0;
   game.swingCooldown = 0;
-  player.group.position.set(PLAYER_START.x, 0, PLAYER_START.z);
+  game.nextWaveTimer = 0;
+  game.teleport = 0;
   player.group.visible = true;
   restPose(player);
   updateCape(player, 0, 0);
-  game.wave = 0;
-  game.nextWaveTimer = 0;
-  for (const s of AVOCADO_WAVES[0]) game.avocados.push(buildAvocado(s.x, s.z));
-  for (const s of SOY_SPAWNS) game.soys.push(buildSoyPacket(s.x, s.z));
+  if (game.checkpoint === 'roof') {
+    startRoof();
+  } else {
+    setLevel('kitchen');
+    game.portalOpen = false;
+    setPortalVisible(false);
+    placePlayer(PLAYER_START);
+    game.wave = 0;
+    for (const s of AVOCADO_WAVES[0]) game.avocados.push(buildAvocado(s.x, s.z));
+    for (const s of SOY_SPAWNS) game.soys.push(buildSoyPacket(s.x, s.z));
+  }
   snapCamera();
   updateHud();
+}
+
+function placePlayer(start) {
+  player.group.position.set(start.x, 0, start.z);
+  game.heading = start.heading;
+  game.targetHeading = start.heading;
+  game.camYaw = start.heading;
 }
 
 // ------------------------------------------------------------
@@ -685,11 +756,13 @@ window.addEventListener('keydown', (e) => {
 
   const startKey = e.code === 'Enter' || e.code === 'NumpadEnter' || e.code === 'Space';
   if (game.state !== 'playing' && startKey && !e.repeat && !overlayEl.classList.contains('hidden')) {
+    if (game.state !== 'gameover') game.checkpoint = 'kitchen'; // neues Spiel beginnt in der Küche
     resetGame();
     game.state = 'playing';
     overlayEl.classList.add('hidden');
     return;
   }
+  if (game.state === 'playing' && game.teleport > 0) return; // während des Teleports keine Eingaben
   if (game.state === 'playing' && e.code === 'Space' && !e.repeat) {
     // In der Nähe eines Sojasoßenpäckchens: aufsammeln statt schlagen
     if (!tryCollectSoy()) startSwing();
@@ -804,6 +877,17 @@ function updatePlayer(dt) {
 // Trifft jede Avocado im Halbkreis vor dem Körper, sobald das Stäbchen bei ihr vorbeikommt
 function checkChopstickHit(stickAngle) {
   const pos = player.group.position;
+  const boss = game.boss;
+  if (boss && boss.alive && !game.swingHits.has(boss)) {
+    const dx = boss.group.position.x - pos.x;
+    const dz = boss.group.position.z - pos.z;
+    const dist = Math.hypot(dx, dz);
+    const angle = angleDiff(Math.atan2(dx, dz), game.heading);
+    if (dist < SETTINGS.chopstickReach + 1.1 && Math.abs(angle) < Math.PI / 2 + 0.5 && angle <= stickAngle + 0.5) {
+      game.swingHits.add(boss);
+      damageBoss(SETTINGS.chopstickDamage);
+    }
+  }
   for (const a of game.avocados) {
     if (!a.alive || a.falling || game.swingHits.has(a)) continue;
     const dx = a.group.position.x - pos.x;
@@ -845,11 +929,13 @@ function damageAvocado(a, amount, dir) {
         ? `Achtung! ${next.length} Avocados fallen von der Decke, und die laufen herum!`
         : `Achtung! ${next.length} Avocados fallen von der Decke!`);
       sounds.alarm();
-    } else if (game.avocados.every((x) => !x.alive)) {
-      game.state = 'won';
-      sounds.win();
-      setTimeout(() => showOverlay('Gewonnen!', 'Gurken-Sushi Man hat alle Avocados besiegt!',
-        'Drücke <kbd>Enter</kbd> für eine neue Runde'), 700);
+    } else if (game.level === 'kitchen' && game.avocados.every((x) => !x.alive)) {
+      // Alle Wellen besiegt: der Kühlschrank wird zum Teleporter aufs Dach
+      game.portalOpen = true;
+      setPortalVisible(true);
+      showBanner('Der Kühlschrank leuchtet! Lauf hinein!');
+      sounds.portal();
+      updateHud();
     }
   }
 }
@@ -878,9 +964,10 @@ function spawnWave(index) {
 // Ein zufälliger freier Punkt in der Küche (nicht in Theken, Herd usw.)
 function randomWalkTarget() {
   for (let i = 0; i < 30; i++) {
-    const x = (Math.random() * 2 - 1) * (HALF - 3);
-    const z = (Math.random() * 2 - 1) * (HALF - 3);
-    const free = PILLARS.every((p) => Math.abs(x - p.x) > p.w / 2 + 1.2 || Math.abs(z - p.z) > p.d / 2 + 1.2);
+    const ar = area();
+    const x = ar.cx + (Math.random() * 2 - 1) * (ar.half - 3);
+    const z = ar.cz + (Math.random() * 2 - 1) * (ar.half - 3);
+    const free = ar.obstacles.every((p) => Math.abs(x - p.x) > p.w / 2 + 1.2 || Math.abs(z - p.z) > p.d / 2 + 1.2);
     if (free) return { x, z };
   }
   return { x: 0, z: 0 };
@@ -900,7 +987,7 @@ function separateFromOthers(a) {
   }
 }
 
-function landAvocado(a) {
+function landAvocado(a, hurts = false) {
   a.falling = false;
   a.group.position.y = 0;
   a.landTimer = 0.35;
@@ -915,6 +1002,7 @@ function landAvocado(a) {
   const dz = pos.z - a.group.position.z;
   const d = Math.hypot(dx, dz);
   if (d < 1.5) {
+    if (hurts) hurtPlayer(); // die geworfene halbe Avocado trifft Dich
     const nx = d > 0.01 ? dx / d : 1;
     const nz = d > 0.01 ? dz / d : 0;
     pos.x = a.group.position.x + nx * 1.6;
@@ -957,6 +1045,10 @@ function updateAvocados(dt) {
     }
 
     // Von der Decke fallen
+    if (a.falling && a.thrown) {
+      updateThrown(a, dt);
+      continue;
+    }
     if (a.falling) {
       a.vy -= 25 * dt;
       apos.y = Math.max(0, apos.y + a.vy * dt);
@@ -1100,7 +1192,8 @@ function updatePits(dt) {
     p.life -= dt;
 
     const m = p.mesh.position;
-    const out = Math.abs(m.x) > HALF - 0.3 || Math.abs(m.z) > HALF - 0.3 || m.y < 0.1;
+    const ar = area();
+    const out = Math.abs(m.x - ar.cx) > ar.half - 0.3 || Math.abs(m.z - ar.cz) > ar.half - 0.3 || m.y < 0.1;
     if (out || pointInPillar(m.x, m.z)) {
       p.life = 0;
       spawnParticles(m.clone(), 0x7a4a21, 6);
@@ -1247,13 +1340,464 @@ function hurtPlayer() {
     game.state = 'gameover';
     player.group.visible = false;
     spawnParticles(player.group.position.clone().setY(0.95), 0x7cc242, 25);
-    setTimeout(() => showOverlay('Game Over', 'Die Avocados haben Gurken-Sushi Man erwischt.',
-      'Drücke <kbd>Enter</kbd> zum Neustart'), 800);
+    if (game.checkpoint === 'roof') {
+      setTimeout(() => showOverlay('Game Over', 'Der Avocado-Boss hat Gurken-Sushi Man erwischt.',
+        'Drücke <kbd>Enter</kbd>, um es nochmal gegen den Boss zu versuchen'), 800);
+    } else {
+      setTimeout(() => showOverlay('Game Over', 'Die Avocados haben Gurken-Sushi Man erwischt.',
+        'Drücke <kbd>Enter</kbd> zum Neustart'), 800);
+    }
   }
 }
 
 game.hurtPlayer = hurtPlayer; // zum Ausprobieren in der Browser-Konsole
 game.damageAvocado = damageAvocado;
+
+// ------------------------------------------------------------
+// Kühlschrank-Teleporter: nach der letzten Welle geht es durch den Kühlschrank aufs Dach
+// ------------------------------------------------------------
+const roofRoot = buildRoof(scene);
+scene.add(sun.target);
+let kitchenBackground = null;
+
+const fridgeObs = OBSTACLES.find((o) => o.type === 'fridge');
+const PORTAL = { x: fridgeObs.x, z: fridgeObs.z + fridgeObs.d / 2 + 0.7 };
+const portalGroup = new THREE.Group();
+const portalDoor = new THREE.Mesh(
+  new THREE.PlaneGeometry(fridgeObs.w - 0.1, 2.9),
+  new THREE.MeshBasicMaterial({ color: 0x9be7ff, transparent: true, opacity: 0.8, blending: THREE.AdditiveBlending, depthWrite: false })
+);
+portalDoor.position.set(fridgeObs.x, 1.5, fridgeObs.z + fridgeObs.d / 2 + 0.03);
+const portalRing = new THREE.Mesh(
+  new THREE.RingGeometry(0.7, 1.0, 32),
+  new THREE.MeshBasicMaterial({ color: 0x4fc3f7, transparent: true, opacity: 0.8, depthWrite: false })
+);
+portalRing.rotation.x = -Math.PI / 2;
+portalRing.position.set(PORTAL.x, 0.04, PORTAL.z);
+const portalLight = new THREE.PointLight(0x80deea, 30, 8, 2);
+portalLight.position.set(PORTAL.x, 1.5, PORTAL.z + 0.5);
+portalGroup.add(portalDoor, portalRing, portalLight);
+scene.add(portalGroup);
+portalGroup.visible = false;
+
+const whiteoutEl = document.getElementById('whiteout');
+
+function setPortalVisible(v) {
+  portalGroup.visible = v;
+}
+
+function setLevel(level) {
+  if (!kitchenBackground) kitchenBackground = scene.background;
+  game.level = level;
+  if (level === 'roof') {
+    scene.background = new THREE.Color(SKY_COLOR);
+    sun.position.set(ROOF.x + 8, 18, ROOF.z + 10);
+    sun.target.position.set(ROOF.x, 0, ROOF.z);
+  } else {
+    scene.background = kitchenBackground;
+    sun.position.set(8, 18, 10);
+    sun.target.position.set(0, 0, 0);
+  }
+}
+
+function updatePortal(dt) {
+  const t = performance.now() / 1000;
+  if (portalGroup.visible) {
+    portalDoor.material.opacity = 0.55 + Math.sin(t * 5) * 0.25;
+    portalRing.scale.setScalar(1 + Math.sin(t * 4) * 0.12);
+  }
+  if (game.teleport > 0) {
+    game.teleport -= dt;
+    player.group.rotation.y += dt * 20; // wirbelt herum
+    if (!game.teleportDone && game.teleport < 0.6) {
+      game.teleportDone = true;
+      game.checkpoint = 'roof';
+      startRoof();
+      snapCamera();
+    }
+    if (game.teleport <= 0) whiteoutEl.classList.remove('show');
+    return;
+  }
+  if (!game.portalOpen || game.state !== 'playing' || game.level !== 'kitchen') return;
+  const pos = player.group.position;
+  if (Math.hypot(pos.x - PORTAL.x, pos.z - PORTAL.z) < 1.3) {
+    game.teleport = 1.2;
+    game.teleportDone = false;
+    whiteoutEl.classList.add('show');
+    sounds.portal();
+  }
+}
+
+// Das Dach mit dem Avocado-Boss aufbauen (Herzen bleiben, wie sie sind)
+function startRoof() {
+  clearLevel();
+  setLevel('roof');
+  game.portalOpen = false;
+  setPortalVisible(false);
+  placePlayer(ROOF_PLAYER_START);
+  game.boss = buildBoss(ROOF_BOSS_START.x, ROOF_BOSS_START.z);
+  for (const s of ROOF_SOY_SPAWNS) game.soys.push(buildSoyPacket(s.x, s.z));
+  showBanner('Der Avocado-Boss! Besiege ihn mit Deinem goldenen Essstäbchen!');
+  sounds.roar();
+  updateHud();
+}
+
+// ------------------------------------------------------------
+// Der Avocado-Boss: eine ganze Avocado mit Krone
+// ------------------------------------------------------------
+function buildBoss(x, z) {
+  const group = new THREE.Group();
+  const body = new THREE.Group();
+  body.scale.setScalar(2.1);
+  body.position.y = 2.2;
+  group.add(body);
+
+  const skinMat = mat(0x2f4f1a, { roughness: 0.9 });
+  const skinGeo = new THREE.SphereGeometry(1, 40, 30);
+  skinGeo.scale(0.8, 1.05, 0.8);
+  const skin = new THREE.Mesh(pearify(skinGeo), skinMat);
+  skin.castShadow = true;
+  body.add(skin);
+
+  // Gesicht vorne (+Z): böse Augen, Augenbrauen, Mund
+  const white = mat(0xffffff, { roughness: 0.3 });
+  const black = mat(0x111111, { roughness: 0.3 });
+  const eyeMats = [];
+  for (const side of [-1, 1]) {
+    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.15, 16, 16), white);
+    eye.position.set(side * 0.24, 0.25, 0.66);
+    const pupilMat = mat(0x111111, { roughness: 0.3, emissive: 0xff0000, emissiveIntensity: 0 });
+    eyeMats.push(pupilMat);
+    const pupil = new THREE.Mesh(new THREE.SphereGeometry(0.07, 12, 12), pupilMat);
+    pupil.position.set(side * 0.24, 0.24, 0.8);
+    const brow = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.06, 0.06), black);
+    brow.position.set(side * 0.24, 0.45, 0.68);
+    brow.rotation.z = side * -0.5;
+    body.add(eye, pupil, brow);
+  }
+  const mouth = new THREE.Mesh(new THREE.TorusGeometry(0.16, 0.03, 8, 20, Math.PI), black);
+  mouth.position.set(0, -0.12, 0.78);
+  body.add(mouth);
+
+  // Goldene Krone
+  const gold = mat(0xffc629, { metalness: 0.6, roughness: 0.3, emissive: 0x5a3c00, emissiveIntensity: 0.3 });
+  const crown = new THREE.Group();
+  crown.position.y = 0.98;
+  const band = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 0.14, 20, 1, true), gold);
+  band.material.side = THREE.DoubleSide;
+  crown.add(band);
+  for (let i = 0; i < 5; i++) {
+    const a = (i / 5) * Math.PI * 2;
+    const spike = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.16, 8), gold);
+    spike.position.set(Math.sin(a) * 0.22, 0.14, Math.cos(a) * 0.22);
+    crown.add(spike);
+    const gem = new THREE.Mesh(new THREE.SphereGeometry(0.03, 8, 8), mat(0xe53935, { emissive: 0xe53935, emissiveIntensity: 0.5 }));
+    gem.position.set(Math.sin(a) * 0.245, 0.02, Math.cos(a) * 0.245);
+    crown.add(gem);
+  }
+  body.add(crown);
+
+  // Kurze Arme (der rechte wirft)
+  const limbMat = mat(0x1e3510);
+  const arms = [];
+  for (const side of [-1, 1]) {
+    const pivot = new THREE.Group();
+    pivot.position.set(side * 0.72, -0.05, 0);
+    const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 0.55, 10), limbMat);
+    arm.position.y = -0.27;
+    const hand = new THREE.Mesh(new THREE.SphereGeometry(0.1, 10, 10), limbMat);
+    hand.position.y = -0.55;
+    pivot.add(arm, hand);
+    pivot.rotation.z = side * 0.6;
+    body.add(pivot);
+    arms.push(pivot);
+  }
+  // Kurze Beine
+  for (const side of [-1, 1]) {
+    const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.25, 10), limbMat);
+    leg.position.set(side * 0.3, -1.08, 0.05);
+    body.add(leg);
+  }
+
+  group.position.set(x, 0, z);
+  scene.add(group);
+  return {
+    group, body, skinMat, eyeMats, armThrow: arms[0], armOther: arms[1],
+    hp: SETTINGS.bossHealth, alive: true, angry: false, dying: 0,
+    heading: 0, flash: 0, windup: 0, jump: 0,
+    throwTimer: SETTINGS.bossFirstThrow, slamTimer: 0,
+    extra: [],
+  };
+}
+
+function damageBoss(amount) {
+  const b = game.boss;
+  b.hp = Math.max(0, b.hp - amount);
+  b.flash = 0.2;
+  sounds.hit();
+  spawnParticles(b.group.position.clone().setY(2.2), 0xb5d65a, 14);
+  if (!b.angry && b.hp <= SETTINGS.bossHealth / 2 && b.hp > 0) {
+    b.angry = true;
+    b.slamTimer = 1.5;
+    showBanner('Der Avocado-Boss wird wütend! Pass auf die großen Kerne auf!');
+    sounds.roar();
+  }
+  if (b.hp <= 0) {
+    b.alive = false;
+    b.dying = 1.5;
+    sounds.pop();
+    sounds.win();
+    spawnParticles(b.group.position.clone().setY(2), 0x2f4f1a, 40);
+    spawnParticles(b.group.position.clone().setY(2.5), 0xffc629, 25);
+    game.state = 'won';
+    game.checkpoint = 'kitchen';
+    setTimeout(() => showOverlay('Gewonnen!', 'Gurken-Sushi Man hat den Avocado-Boss besiegt! Die Sushi-Küche ist gerettet!',
+      'Drücke <kbd>Enter</kbd> für eine neue Runde'), 1800);
+  }
+  updateHud();
+}
+
+function updateBoss(dt) {
+  const b = game.boss;
+  if (!b) return;
+  const t = performance.now() / 1000;
+
+  if (!b.alive) {
+    if (b.dying > 0) {
+      b.dying -= dt;
+      const s = Math.max(0.01, b.dying / 1.5);
+      b.group.scale.setScalar(s);
+      b.group.rotation.y += dt * 12;
+      if (b.dying <= 0) scene.remove(b.group);
+    }
+    return;
+  }
+
+  // Aufblitzen bei Treffer, rot glühen wenn er wütend ist
+  if (b.flash > 0) {
+    b.flash -= dt;
+    b.skinMat.emissive.setScalar(Math.max(0, b.flash) * 3);
+  } else if (b.angry) {
+    b.skinMat.emissive.setRGB(0.35 + Math.sin(t * 6) * 0.12, 0, 0);
+  } else {
+    b.skinMat.emissive.setScalar(0);
+  }
+  for (const m of b.eyeMats) m.emissiveIntensity = b.angry ? 1.5 : 0;
+
+  if (game.state !== 'playing' || game.teleport > 0) {
+    b.body.position.y = 2.2 + Math.sin(t * 2) * 0.05;
+    return;
+  }
+
+  const pos = b.group.position;
+  const ppos = player.group.position;
+  const dx = ppos.x - pos.x;
+  const dz = ppos.z - pos.z;
+  const dist = Math.hypot(dx, dz);
+
+  // Zum Spieler drehen
+  const target = Math.atan2(dx, dz);
+  b.heading += THREE.MathUtils.clamp(angleDiff(target, b.heading), -2 * dt, 2 * dt);
+  b.group.rotation.y = b.heading;
+
+  // Langsam auf den Spieler zugehen (nicht beim Werfen oder Springen)
+  const busy = b.windup > 0 || b.jump > 0;
+  if (!busy && dist > 3.0) {
+    const step = SETTINGS.bossSpeed * (b.angry ? 1.4 : 1) * dt;
+    pos.x += (dx / dist) * step;
+    pos.z += (dz / dist) * step;
+    resolveCollisions(pos, 1.6);
+    b.body.position.y = 2.2 + Math.abs(Math.sin(t * 4)) * 0.15;
+  } else if (b.jump > 0) {
+    b.jump -= dt;
+    const k = Math.max(0, b.jump) / 0.7;
+    b.body.position.y = 2.2 + Math.sin(k * Math.PI) * 2.2;
+    if (b.jump <= 0) {
+      game.shake = Math.max(game.shake, 0.2);
+      sounds.thud();
+    }
+  } else {
+    b.body.position.y = 2.2 + Math.sin(t * 2) * 0.05;
+  }
+
+  // Wer ihn berührt, verliert ein halbes Herz und wird weggeschubst
+  if (dist < 2.3 && dist > 0.001) {
+    if (game.invulnerable <= 0) {
+      game.invulnerable = 0; // damit hurtPlayer sicher trifft
+      hurtPlayerBy(SETTINGS.bossDamage);
+    }
+    ppos.x = pos.x + (dx / dist) * 2.6;
+    ppos.z = pos.z + (dz / dist) * 2.6;
+    resolveCollisions(ppos, SETTINGS.playerRadius);
+  }
+
+  // Alle 30 Sekunden eine halbe Avocado werfen (vorher holt er Schwung)
+  b.throwTimer -= dt;
+  if (b.throwTimer <= 0 && b.windup <= 0 && b.jump <= 0) {
+    b.windup = 1.0;
+    b.throwTimer = SETTINGS.bossThrowEvery;
+  }
+  if (b.windup > 0) {
+    b.windup -= dt;
+    const k = 1 - Math.max(0, b.windup) / 1.0;
+    b.armThrow.rotation.z = THREE.MathUtils.lerp(-0.6, -2.8, k);
+    b.body.rotation.x = -0.25 * k;
+    if (b.windup <= 0) {
+      throwHalfAvocado(b);
+      b.armThrow.rotation.z = -0.6;
+      b.body.rotation.x = 0;
+    }
+  }
+
+  // Wütend: immer wieder einen großen Kern in den Boden rammen
+  if (b.angry) {
+    b.slamTimer -= dt;
+    if (b.slamTimer <= 0 && b.windup <= 0) {
+      b.slamTimer = SETTINGS.bossSlamEvery;
+      startSlam(b);
+    }
+  }
+}
+
+// Wie hurtPlayer, aber mit eigener Schadenshöhe
+function hurtPlayerBy(amount) {
+  const old = SETTINGS.pitDamage;
+  SETTINGS.pitDamage = amount;
+  hurtPlayer();
+  SETTINGS.pitDamage = old;
+}
+
+// Halbe Avocado werfen: sie fliegt im Bogen dorthin, wo Du gerade stehst, und kämpft danach mit
+function throwHalfAvocado(b) {
+  const from = new THREE.Vector3(b.group.position.x, 4.6, b.group.position.z);
+  const to = player.group.position.clone();
+  const a = buildAvocado(from.x, from.z);
+  a.group.position.copy(from);
+  a.falling = true;
+  a.thrown = { from, to, t: 0, dur: 1.4 };
+  a.shadow = new THREE.Mesh(
+    new THREE.RingGeometry(0.9, 1.4, 28),
+    new THREE.MeshBasicMaterial({ color: 0xe53935, transparent: true, opacity: 0.3, depthWrite: false })
+  );
+  a.shadow.rotation.x = -Math.PI / 2;
+  a.shadow.position.set(to.x, 0.04, to.z);
+  scene.add(a.shadow);
+  game.avocados.push(a);
+  sounds.throwIt();
+  updateHud();
+}
+
+function updateThrown(a, dt) {
+  const th = a.thrown;
+  th.t += dt;
+  const k = Math.min(1, th.t / th.dur);
+  const p = a.group.position;
+  p.x = th.from.x + (th.to.x - th.from.x) * k;
+  p.z = th.from.z + (th.to.z - th.from.z) * k;
+  p.y = th.from.y * (1 - k) + 28 * k * (1 - k);
+  a.group.rotation.x += dt * 9; // dreht sich im Flug
+  a.shadow.scale.setScalar(0.6 + k * 0.6);
+  a.shadow.material.opacity = 0.3 + k * 0.5;
+  a.hpBar.visible = false;
+  if (k >= 1) {
+    a.thrown = null;
+    a.group.rotation.x = 0;
+    a.hpBar.visible = true;
+    landAvocado(a, true);
+  }
+}
+
+// Großer Kern: rote Warnung am Boden, dann kracht der Kern genau dort hinein
+const bigPitGeo = new THREE.SphereGeometry(1.1, 24, 18);
+const bigPitMat = mat(0x6d3f1b, { roughness: 0.35 });
+function startSlam(b) {
+  b.jump = 0.7;
+  const x = player.group.position.x;
+  const z = player.group.position.z;
+  const marker = new THREE.Mesh(
+    new THREE.CircleGeometry(2.0, 32),
+    new THREE.MeshBasicMaterial({ color: 0xe53935, transparent: true, opacity: 0.3, depthWrite: false })
+  );
+  marker.rotation.x = -Math.PI / 2;
+  marker.position.set(x, 0.05, z);
+  scene.add(marker);
+  const mesh = new THREE.Mesh(bigPitGeo, bigPitMat);
+  mesh.scale.set(1, 1.2, 1);
+  mesh.position.set(x, 16, z);
+  mesh.castShadow = true;
+  mesh.visible = false;
+  scene.add(mesh);
+  game.bigPits.push({ x, z, state: 'warn', t: 1.3, marker, mesh, shock: null });
+  sounds.alarm();
+}
+
+function removeBigPit(bp) {
+  scene.remove(bp.mesh);
+  if (bp.marker) scene.remove(bp.marker);
+  if (bp.shock) scene.remove(bp.shock);
+  bp.state = 'gone';
+}
+
+function updateBigPits(dt) {
+  const t = performance.now() / 1000;
+  for (const bp of game.bigPits) {
+    if (bp.state === 'warn') {
+      bp.t -= dt;
+      bp.marker.material.opacity = 0.25 + Math.abs(Math.sin(t * 10)) * 0.35;
+      if (bp.t <= 0) {
+        bp.state = 'drop';
+        bp.mesh.visible = true;
+      }
+    } else if (bp.state === 'drop') {
+      bp.mesh.position.y -= 45 * dt;
+      if (bp.mesh.position.y <= 0.5) {
+        bp.mesh.position.y = 0.5;
+        bp.state = 'stuck';
+        bp.t = 5;
+        scene.remove(bp.marker);
+        bp.marker = null;
+        sounds.slam();
+        game.shake = 0.5;
+        spawnParticles(new THREE.Vector3(bp.x, 0.3, bp.z), 0x9e9e9e, 20);
+        bp.shock = new THREE.Mesh(
+          new THREE.RingGeometry(0.9, 1.2, 40),
+          new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.8, depthWrite: false })
+        );
+        bp.shock.rotation.x = -Math.PI / 2;
+        bp.shock.position.set(bp.x, 0.06, bp.z);
+        scene.add(bp.shock);
+        const pos = player.group.position;
+        if (game.state === 'playing' && Math.hypot(pos.x - bp.x, pos.z - bp.z) < 2.0) {
+          hurtPlayerBy(SETTINGS.bossDamage);
+          resolveCollisions(pos, SETTINGS.playerRadius);
+        }
+      }
+    } else if (bp.state === 'stuck') {
+      bp.t -= dt;
+      if (bp.shock) {
+        const k = 1 - bp.t / 5;
+        bp.shock.scale.setScalar(1 + k * 30);
+        bp.shock.material.opacity = Math.max(0, 0.8 - k * 6);
+        if (bp.shock.material.opacity <= 0) {
+          scene.remove(bp.shock);
+          bp.shock = null;
+        }
+      }
+      if (bp.t <= 0) {
+        bp.state = 'sink';
+        bp.t = 1;
+      }
+    } else if (bp.state === 'sink') {
+      bp.t -= dt;
+      bp.mesh.position.y -= dt * 2;
+      if (bp.t <= 0) removeBigPit(bp);
+    }
+  }
+  game.bigPits = game.bigPits.filter((bp) => bp.state !== 'gone');
+}
+
+game.damageBoss = (n) => game.boss && damageBoss(n); // zum Ausprobieren
+game.startRoof = () => { game.checkpoint = 'roof'; startRoof(); snapCamera(); };
 
 // ------------------------------------------------------------
 // Kleine Krümel-Effekte
@@ -1300,9 +1844,12 @@ function cameraTarget() {
   const pos = player.group.position;
   const fx = Math.sin(game.camYaw), fz = Math.cos(game.camYaw);
   const camPos = new THREE.Vector3(pos.x - fx * 6.8, 4.6, pos.z - fz * 6.8);
-  const limit = HALF - 0.5;
-  camPos.x = THREE.MathUtils.clamp(camPos.x, -limit, limit);
-  camPos.z = THREE.MathUtils.clamp(camPos.z, -limit, limit);
+  if (game.level !== 'roof') {
+    // In der Küche bleibt die Kamera innerhalb der Wände (auf dem Dach ist rundherum Luft)
+    const limit = HALF - 0.5;
+    camPos.x = THREE.MathUtils.clamp(camPos.x, -limit, limit);
+    camPos.z = THREE.MathUtils.clamp(camPos.z, -limit, limit);
+  }
   const look = new THREE.Vector3(pos.x + fx * 3, 1.0, pos.z + fz * 3);
   return { camPos, look };
 }
@@ -1321,6 +1868,11 @@ function updateCamera(dt) {
   camera.position.lerp(camPos, k);
   camLook.lerp(look, k);
   camera.lookAt(camLook);
+  if (game.shake > 0) {
+    game.shake = Math.max(0, game.shake - dt);
+    camera.position.x += (Math.random() - 0.5) * game.shake * 1.2;
+    camera.position.y += (Math.random() - 0.5) * game.shake * 1.2;
+  }
 }
 
 // ------------------------------------------------------------
@@ -1330,8 +1882,11 @@ const clock = new THREE.Clock();
 function loop() {
   const dt = Math.min(clock.getDelta(), 0.05);
 
-  if (game.state === 'playing') updatePlayer(dt);
+  if (game.state === 'playing' && game.teleport <= 0) updatePlayer(dt);
   updateWaves(dt);
+  updatePortal(dt);
+  updateBoss(dt);
+  updateBigPits(dt);
   updateAvocados(dt);
   updatePits(dt);
   updateParticles(dt);
@@ -1339,6 +1894,7 @@ function loop() {
   updateCamera(dt);
 
   updateKitchen(performance.now() / 1000);
+  updateRoof(roofRoot, performance.now() / 1000);
   renderer.render(scene, camera);
   renderHero(performance.now() / 1000);
   requestAnimationFrame(loop);
