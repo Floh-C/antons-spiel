@@ -2,11 +2,11 @@
 // Alles ist aus einfachen 3D-Formen gebaut (Zylinder, Kugeln, Kisten).
 
 import * as THREE from 'three';
-import { buildKitchen, updateKitchen, OBSTACLES, ROOM_SIZE, WALL_HEIGHT } from './kitchen.js?v=10';
-import { buildRoof, updateRoof, ROOF, ROOF_OBSTACLES, ROOF_PLAYER_START, ROOF_BOSS_START, ROOF_SOY_SPAWNS, SKY_COLOR } from './roof.js?v=10';
+import { buildKitchen, updateKitchen, OBSTACLES, ROOM_SIZE, WALL_HEIGHT } from './kitchen.js?v=11';
+import { buildRoof, updateRoof, ROOF, ROOF_OBSTACLES, ROOF_PLAYER_START, ROOF_BOSS_START, ROOF_SOY_SPAWNS, SKY_COLOR } from './roof.js?v=11';
 
 // Versionsnummer: bei jeder neuen Version um 1 erhöhen (auch in index.html bei ?v=...)
-export const VERSION = 10;
+export const VERSION = 11;
 document.getElementById('version').textContent = `v${VERSION}`;
 
 // ------------------------------------------------------------
@@ -750,28 +750,38 @@ function placePlayer(start) {
 // Tastatur
 // ------------------------------------------------------------
 const keys = {};
+
+// Gemeinsame Aktionen für Tastatur und Controller
+function pressStart() {
+  if (game.state === 'playing' || overlayEl.classList.contains('hidden')) return false;
+  if (game.state !== 'gameover') game.checkpoint = 'kitchen'; // neues Spiel beginnt in der Küche
+  resetGame();
+  game.state = 'playing';
+  overlayEl.classList.add('hidden');
+  return true;
+}
+function canAct() {
+  return game.state === 'playing' && game.teleport <= 0; // während des Teleports keine Eingaben
+}
+// Links oder rechts antippen (ohne hoch): eine Vierteldrehung zu dieser Seite
+function pressTurn(side) {
+  if (!canAct() || held('ArrowUp')) return;
+  game.targetHeading += side * Math.PI / 2;
+}
+
 window.addEventListener('keydown', (e) => {
   if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) e.preventDefault();
   keys[e.code] = true;
 
   const startKey = e.code === 'Enter' || e.code === 'NumpadEnter' || e.code === 'Space';
-  if (game.state !== 'playing' && startKey && !e.repeat && !overlayEl.classList.contains('hidden')) {
-    if (game.state !== 'gameover') game.checkpoint = 'kitchen'; // neues Spiel beginnt in der Küche
-    resetGame();
-    game.state = 'playing';
-    overlayEl.classList.add('hidden');
-    return;
-  }
-  if (game.state === 'playing' && game.teleport > 0) return; // während des Teleports keine Eingaben
-  if (game.state === 'playing' && e.code === 'Space' && !e.repeat) {
+  if (startKey && !e.repeat && pressStart()) return;
+  if (!canAct() || e.repeat) return;
+  if (e.code === 'Space') {
     // In der Nähe eines Sojasoßenpäckchens: aufsammeln statt schlagen
     if (!tryCollectSoy()) startSwing();
   }
-  // Links oder rechts antippen (ohne hoch): eine Vierteldrehung zu dieser Seite
-  if (game.state === 'playing' && !e.repeat && !keys.ArrowUp) {
-    if (e.code === 'ArrowLeft') game.targetHeading += Math.PI / 2;
-    if (e.code === 'ArrowRight') game.targetHeading -= Math.PI / 2;
-  }
+  if (e.code === 'ArrowLeft') pressTurn(1);
+  if (e.code === 'ArrowRight') pressTurn(-1);
 });
 window.addEventListener('keyup', (e) => {
   keys[e.code] = false;
@@ -779,6 +789,61 @@ window.addEventListener('keyup', (e) => {
 window.addEventListener('blur', () => {
   for (const k in keys) keys[k] = false;
 });
+
+// ------------------------------------------------------------
+// Xbox-Controller (Gamepad), zusätzlich zur Tastatur
+//   Steuerkreuz (oder linker Stick) = wie die Pfeiltasten
+//   X = mit dem Essstäbchen schlagen
+//   B = Sojasoßenpäckchen aufsammeln
+//   A oder Start = Spiel starten / nochmal spielen
+// Der Browser meldet den Controller erst, nachdem einmal eine Taste darauf gedrückt wurde.
+// ------------------------------------------------------------
+const PAD = { A: 0, B: 1, X: 2, START: 9, UP: 12, DOWN: 13, LEFT: 14, RIGHT: 15 };
+const STICK_DEADZONE = 0.5;
+const padKeys = {};   // Pfeiltasten, die gerade vom Controller gedrückt werden
+let padPrev = {};     // welche Tasten im letzten Bild gedrückt waren
+let padConnected = false;
+
+function held(code) {
+  return !!(keys[code] || padKeys[code]);
+}
+
+function pollGamepad() {
+  const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+  let gp = null;
+  for (const p of pads) if (p && p.connected) { gp = p; break; }
+  padConnected = !!gp;
+  if (!gp) {
+    for (const k in padKeys) padKeys[k] = false;
+    padPrev = {};
+    return;
+  }
+  const btn = (i) => !!(gp.buttons[i] && gp.buttons[i].pressed);
+  const ax = gp.axes[0] || 0;
+  const ay = gp.axes[1] || 0;
+  const now = {
+    ArrowUp: btn(PAD.UP) || ay < -STICK_DEADZONE,
+    ArrowDown: btn(PAD.DOWN) || ay > STICK_DEADZONE,
+    ArrowLeft: btn(PAD.LEFT) || ax < -STICK_DEADZONE,
+    ArrowRight: btn(PAD.RIGHT) || ax > STICK_DEADZONE,
+    A: btn(PAD.A), B: btn(PAD.B), X: btn(PAD.X), Start: btn(PAD.START),
+  };
+  const pressed = (k) => now[k] && !padPrev[k]; // gerade eben neu gedrückt
+
+  padKeys.ArrowUp = now.ArrowUp;
+  padKeys.ArrowDown = now.ArrowDown;
+  padKeys.ArrowLeft = now.ArrowLeft;
+  padKeys.ArrowRight = now.ArrowRight;
+
+  if (pressed('A') || pressed('Start')) pressStart();
+  else if (canAct()) {
+    if (pressed('X')) startSwing();
+    if (pressed('B')) tryCollectSoy();
+    if (pressed('ArrowLeft')) pressTurn(1);
+    if (pressed('ArrowRight')) pressTurn(-1);
+  }
+  padPrev = now;
+}
 
 // ------------------------------------------------------------
 // Spieler: Laufen, Drehen, Kämpfen
@@ -806,12 +871,12 @@ function updatePlayer(dt) {
   //   runter         = rückwärts laufen (er schaut weiter nach vorne)
   //   links/rechts   = er dreht sich um 90 Grad zu der Seite und läuft dorthin
   //   hoch + links/rechts = vorwärts laufen und dabei eine Kurve gehen
-  const side = (keys.ArrowLeft ? 1 : 0) - (keys.ArrowRight ? 1 : 0); // +1 links, -1 rechts
-  if (keys.ArrowUp && side !== 0) game.targetHeading += side * SETTINGS.curveSpeed * dt;
+  const side = (held('ArrowLeft') ? 1 : 0) - (held('ArrowRight') ? 1 : 0); // +1 links, -1 rechts
+  if (held('ArrowUp') && side !== 0) game.targetHeading += side * SETTINGS.curveSpeed * dt;
 
   let move = 0;
-  if (keys.ArrowUp || side !== 0) move = 1;
-  if (keys.ArrowDown && !keys.ArrowUp) move = -SETTINGS.backwardFactor;
+  if (held('ArrowUp') || side !== 0) move = 1;
+  if (held('ArrowDown') && !held('ArrowUp')) move = -SETTINGS.backwardFactor;
 
   // Sanft zur Zielrichtung drehen
   const diff = angleDiff(game.targetHeading, game.heading);
@@ -1316,8 +1381,8 @@ function updateSoys(dt) {
   // Hinweis unten am Bildschirm, wenn man nah genug ist
   const near = game.state === 'playing' ? nearestSoy() : null;
   if (near) {
-    if (game.health < SETTINGS.maxHealth) promptEl.textContent = 'Leertaste: Sojasoße nehmen (volle Herzen!)';
-    else if (game.bonus < 2) promptEl.textContent = 'Leertaste: Sojasoße nehmen (goldenes Extra-Herz!)';
+    if (game.health < SETTINGS.maxHealth) promptEl.textContent = `${padConnected ? 'B' : 'Leertaste'}: Sojasoße nehmen (volle Herzen!)`;
+    else if (game.bonus < 2) promptEl.textContent = `${padConnected ? 'B' : 'Leertaste'}: Sojasoße nehmen (goldenes Extra-Herz!)`;
     else promptEl.textContent = 'Du hast schon ein Extra-Herz. Heb sie Dir für später auf!';
     promptEl.classList.add('show');
   } else {
@@ -1342,10 +1407,10 @@ function hurtPlayer() {
     spawnParticles(player.group.position.clone().setY(0.95), 0x7cc242, 25);
     if (game.checkpoint === 'roof') {
       setTimeout(() => showOverlay('Game Over', 'Der Avocado-Boss hat Gurken-Sushi Man erwischt.',
-        'Drücke <kbd>Enter</kbd>, um es nochmal gegen den Boss zu versuchen'), 800);
+        'Drücke <kbd>Enter</kbd> (Controller: <kbd>A</kbd>), um es nochmal gegen den Boss zu versuchen'), 800);
     } else {
       setTimeout(() => showOverlay('Game Over', 'Die Avocados haben Gurken-Sushi Man erwischt.',
-        'Drücke <kbd>Enter</kbd> zum Neustart'), 800);
+        'Drücke <kbd>Enter</kbd> (Controller: <kbd>A</kbd>) zum Neustart'), 800);
     }
   }
 }
@@ -1552,7 +1617,7 @@ function damageBoss(amount) {
     game.state = 'won';
     game.checkpoint = 'kitchen';
     setTimeout(() => showOverlay('Gewonnen!', 'Gurken-Sushi Man hat den Avocado-Boss besiegt! Die Sushi-Küche ist gerettet!',
-      'Drücke <kbd>Enter</kbd> für eine neue Runde'), 1800);
+      'Drücke <kbd>Enter</kbd> (Controller: <kbd>A</kbd>) für eine neue Runde'), 1800);
   }
   updateHud();
 }
@@ -1881,6 +1946,8 @@ function updateCamera(dt) {
 const clock = new THREE.Clock();
 function loop() {
   const dt = Math.min(clock.getDelta(), 0.05);
+
+  pollGamepad();
 
   if (game.state === 'playing' && game.teleport <= 0) updatePlayer(dt);
   updateWaves(dt);
