@@ -2,11 +2,11 @@
 // Alles ist aus einfachen 3D-Formen gebaut (Zylinder, Kugeln, Kisten).
 
 import * as THREE from 'three';
-import { buildKitchen, updateKitchen, OBSTACLES, ROOM_SIZE, WALL_HEIGHT } from './kitchen.js?v=11';
-import { buildRoof, updateRoof, ROOF, ROOF_OBSTACLES, ROOF_PLAYER_START, ROOF_BOSS_START, ROOF_SOY_SPAWNS, SKY_COLOR } from './roof.js?v=11';
+import { buildKitchen, updateKitchen, OBSTACLES, ROOM_SIZE, WALL_HEIGHT } from './kitchen.js?v=12';
+import { buildRoof, updateRoof, ROOF, ROOF_OBSTACLES, ROOF_PLAYER_START, ROOF_BOSS_START, ROOF_SOY_SPAWNS, SKY_COLOR } from './roof.js?v=12';
 
 // Versionsnummer: bei jeder neuen Version um 1 erhöhen (auch in index.html bei ?v=...)
-export const VERSION = 11;
+export const VERSION = 12;
 document.getElementById('version').textContent = `v${VERSION}`;
 
 // ------------------------------------------------------------
@@ -20,6 +20,10 @@ const SETTINGS = {
   curveSpeed: 2.2,         // wie stark er bei hoch + links/rechts eine Kurve läuft
   backwardFactor: 0.7,     // rückwärts ist etwas langsamer
   cameraFollow: 4,         // wie schnell die Kamera hinter ihn schwenkt (größer = schneller)
+  camStickTurn: 2.6,       // rechter Stick: wie schnell sich die Kamera dreht
+  camStickTilt: 4,         // rechter Stick hoch/runter: wie schnell die Kamera höher/tiefer geht
+  camHeightMin: 2.2,
+  camHeightMax: 9,
   playerRadius: 0.6,
   maxHealth: 6,            // in halben Herzen: 6 = 3 Herzen
   invulnerableTime: 1.2,   // Sekunden unverwundbar nach einem Treffer
@@ -667,6 +671,8 @@ const game = {
   heading: PLAYER_START.heading,
   targetHeading: PLAYER_START.heading,
   camYaw: PLAYER_START.heading,
+  camHeight: 4.6,  // Kamerahöhe (rechter Stick hoch/runter)
+  freeCam: false,  // true = Kamera wird mit dem rechten Stick gesteuert und folgt nicht automatisch
   swingTimer: 0,
   swingCooldown: 0,
   swingHits: new Set(),
@@ -744,6 +750,7 @@ function placePlayer(start) {
   game.heading = start.heading;
   game.targetHeading = start.heading;
   game.camYaw = start.heading;
+  game.freeCam = false;
 }
 
 // ------------------------------------------------------------
@@ -792,14 +799,17 @@ window.addEventListener('blur', () => {
 
 // ------------------------------------------------------------
 // Xbox-Controller (Gamepad), zusätzlich zur Tastatur
-//   Steuerkreuz (oder linker Stick) = wie die Pfeiltasten
+//   Steuerkreuz = wie die Pfeiltasten
+//   linker Stick = laufen in die Richtung, in die man drückt (von der Kamera aus gesehen)
+//   rechter Stick = Kamera drehen (links/rechts) und nach oben/unten schauen (hoch/runter)
 //   X = mit dem Essstäbchen schlagen
 //   B = Sojasoßenpäckchen aufsammeln
 //   A oder Start = Spiel starten / nochmal spielen
 // Der Browser meldet den Controller erst, nachdem einmal eine Taste darauf gedrückt wurde.
 // ------------------------------------------------------------
 const PAD = { A: 0, B: 1, X: 2, START: 9, UP: 12, DOWN: 13, LEFT: 14, RIGHT: 15 };
-const STICK_DEADZONE = 0.5;
+const STICK_DEADZONE = 0.25;
+const leftStick = { x: 0, y: 0 }; // linker Stick (nach Abzug der Totzone)
 const padKeys = {};   // Pfeiltasten, die gerade vom Controller gedrückt werden
 let padPrev = {};     // welche Tasten im letzten Bild gedrückt waren
 let padConnected = false;
@@ -808,24 +818,38 @@ function held(code) {
   return !!(keys[code] || padKeys[code]);
 }
 
-function pollGamepad() {
+function deadzone(v) {
+  if (Math.abs(v) < STICK_DEADZONE) return 0;
+  return Math.sign(v) * (Math.abs(v) - STICK_DEADZONE) / (1 - STICK_DEADZONE);
+}
+
+function pollGamepad(dt) {
   const pads = navigator.getGamepads ? navigator.getGamepads() : [];
   let gp = null;
   for (const p of pads) if (p && p.connected) { gp = p; break; }
   padConnected = !!gp;
   if (!gp) {
     for (const k in padKeys) padKeys[k] = false;
+    leftStick.x = leftStick.y = 0;
     padPrev = {};
     return;
   }
   const btn = (i) => !!(gp.buttons[i] && gp.buttons[i].pressed);
-  const ax = gp.axes[0] || 0;
-  const ay = gp.axes[1] || 0;
+  leftStick.x = deadzone(gp.axes[0] || 0);
+  leftStick.y = deadzone(gp.axes[1] || 0);
+  const rx = deadzone(gp.axes[2] || 0);
+  const ry = deadzone(gp.axes[3] || 0);
+  if (leftStick.x || leftStick.y || rx || ry) game.freeCam = true; // Sticks: Kamera bleibt, wo man sie hindreht
+  if (canAct()) {
+    game.camYaw -= rx * SETTINGS.camStickTurn * dt;
+    game.camHeight = THREE.MathUtils.clamp(game.camHeight + ry * SETTINGS.camStickTilt * dt,
+      SETTINGS.camHeightMin, SETTINGS.camHeightMax);
+  }
   const now = {
-    ArrowUp: btn(PAD.UP) || ay < -STICK_DEADZONE,
-    ArrowDown: btn(PAD.DOWN) || ay > STICK_DEADZONE,
-    ArrowLeft: btn(PAD.LEFT) || ax < -STICK_DEADZONE,
-    ArrowRight: btn(PAD.RIGHT) || ax > STICK_DEADZONE,
+    ArrowUp: btn(PAD.UP),
+    ArrowDown: btn(PAD.DOWN),
+    ArrowLeft: btn(PAD.LEFT),
+    ArrowRight: btn(PAD.RIGHT),
     A: btn(PAD.A), B: btn(PAD.B), X: btn(PAD.X), Start: btn(PAD.START),
   };
   const pressed = (k) => now[k] && !padPrev[k]; // gerade eben neu gedrückt
@@ -877,6 +901,18 @@ function updatePlayer(dt) {
   let move = 0;
   if (held('ArrowUp') || side !== 0) move = 1;
   if (held('ArrowDown') && !held('ArrowUp')) move = -SETTINGS.backwardFactor;
+  // Pfeiltasten oder Steuerkreuz: Kamera schwenkt wieder automatisch hinter ihn
+  if (move !== 0) game.freeCam = false;
+
+  // Linker Stick: in die gedrückte Richtung laufen (von der Kamera aus gesehen), er dreht sich dorthin
+  let moveDir = null;
+  const push = Math.min(1, Math.hypot(leftStick.x, leftStick.y));
+  if (move === 0 && push > 0) {
+    const want = game.camYaw + Math.atan2(-leftStick.x, -leftStick.y);
+    game.targetHeading = game.heading + angleDiff(want, game.heading);
+    moveDir = want;
+    move = push;
+  }
 
   // Sanft zur Zielrichtung drehen
   const diff = angleDiff(game.targetHeading, game.heading);
@@ -885,8 +921,9 @@ function updatePlayer(dt) {
 
   const pos = player.group.position;
   if (move !== 0) {
-    pos.x += Math.sin(game.heading) * move * SETTINGS.playerSpeed * dt;
-    pos.z += Math.cos(game.heading) * move * SETTINGS.playerSpeed * dt;
+    const dir = moveDir ?? game.heading;
+    pos.x += Math.sin(dir) * move * SETTINGS.playerSpeed * dt;
+    pos.z += Math.cos(dir) * move * SETTINGS.playerSpeed * dt;
   }
   resolveCollisions(pos, SETTINGS.playerRadius);
 
@@ -1908,7 +1945,7 @@ const camLook = new THREE.Vector3();
 function cameraTarget() {
   const pos = player.group.position;
   const fx = Math.sin(game.camYaw), fz = Math.cos(game.camYaw);
-  const camPos = new THREE.Vector3(pos.x - fx * 6.8, 4.6, pos.z - fz * 6.8);
+  const camPos = new THREE.Vector3(pos.x - fx * 6.8, game.camHeight, pos.z - fz * 6.8);
   if (game.level !== 'roof') {
     // In der Küche bleibt die Kamera innerhalb der Wände (auf dem Dach ist rundherum Luft)
     const limit = HALF - 0.5;
@@ -1927,7 +1964,9 @@ function snapCamera() {
 }
 
 function updateCamera(dt) {
-  game.camYaw += angleDiff(game.heading, game.camYaw) * (1 - Math.exp(-SETTINGS.cameraFollow * dt));
+  if (!game.freeCam) {
+    game.camYaw += angleDiff(game.heading, game.camYaw) * (1 - Math.exp(-SETTINGS.cameraFollow * dt));
+  }
   const { camPos, look } = cameraTarget();
   const k = 1 - Math.exp(-6 * dt);
   camera.position.lerp(camPos, k);
@@ -1947,7 +1986,7 @@ const clock = new THREE.Clock();
 function loop() {
   const dt = Math.min(clock.getDelta(), 0.05);
 
-  pollGamepad();
+  pollGamepad(dt);
 
   if (game.state === 'playing' && game.teleport <= 0) updatePlayer(dt);
   updateWaves(dt);
